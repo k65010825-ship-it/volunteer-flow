@@ -134,7 +134,7 @@ class ReviewPromotionAdminNotificationTest {
       when(cycles.updateById(any(RegistrationCycle.class))).thenAnswer(call -> outbox.stage(call.getArgument(0)));
       outbox.afterRollback = () -> {
         offer.setStatus("PENDING"); offer.setRespondedAt(null);
-        cycle.setStatus("WAITLISTED"); cycle.setAttendanceStatus(null);
+        cycle.setStatus("WAITLISTED");
       };
       responses = outbox.proxy(new PromotionService(policies, members, mock(RegistrationMapper.class),
           cycles, offers, mock(OrganizationAuthorizationService.class), outbox.audit, outbox.publisher,

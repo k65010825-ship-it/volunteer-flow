@@ -86,30 +86,14 @@ class NotificationEventHandlerTest {
   }
 
   @Test
-  void supportedFactsRecordConsumptionWithoutNotification() {
-    for (String type : List.of("checkin.completed.v1", "checkin.corrected.v1")) {
-      NotificationConsumerFixture f = new NotificationConsumerFixture();
-      DomainEventEnvelope event = f.event(type, new CheckinStatusPayload(9L, 11L, 12L, "MANUAL"));
-      assertThat(f.handler.handle(event)).isEqualTo(NotificationEventHandler.ProcessingResult.NO_NOTIFICATION);
-      assertThat(f.handler.handle(event)).isEqualTo(NotificationEventHandler.ProcessingResult.DUPLICATE);
-      assertThat(f.markers).hasSize(1);
-      assertThat(f.rows).isEmpty();
-    }
-  }
-
-  @Test
-  void activityPublicationAndSessionClosureConsumeOnceWithoutInventingNotification() {
-    List<DomainEventPayload> facts = List.of(new ActivityStatusPayload(7L, "PUBLISHED"),
-        new CheckinSessionStatusPayload(7L, 11L, "CLOSED"));
-    List<String> types = List.of("activity.published.v1", "checkin.closed.v1");
-    for (int i = 0; i < types.size(); i++) {
-      NotificationConsumerFixture f = new NotificationConsumerFixture();
-      var event = f.codec.decode(f.codec.encode(f.event(types.get(i), facts.get(i))));
-      assertThat(f.handler.handle(event)).isEqualTo(NotificationEventHandler.ProcessingResult.NO_NOTIFICATION);
-      assertThat(f.handler.handle(event)).isEqualTo(NotificationEventHandler.ProcessingResult.DUPLICATE);
-      assertThat(f.markers).hasSize(1);
-      assertThat(f.rows).isEmpty();
-    }
+  void activityPublicationConsumesOnceWithoutInventingNotification() {
+    NotificationConsumerFixture f = new NotificationConsumerFixture();
+    var event = f.codec.decode(f.codec.encode(
+        f.event("activity.published.v1", new ActivityStatusPayload(7L, "PUBLISHED"))));
+    assertThat(f.handler.handle(event)).isEqualTo(NotificationEventHandler.ProcessingResult.NO_NOTIFICATION);
+    assertThat(f.handler.handle(event)).isEqualTo(NotificationEventHandler.ProcessingResult.DUPLICATE);
+    assertThat(f.markers).hasSize(1);
+    assertThat(f.rows).isEmpty();
   }
 
   @Test

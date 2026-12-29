@@ -18,7 +18,6 @@ describe("shared back navigation", () => {
     "/organizations/1/manage",
     "/organizations/1/audit",
     "/activities/20/edit",
-    "/activities/20/check-in",
     "/forbidden",
     "/missing",
   ])("shows back on subpage %s", (path) => {

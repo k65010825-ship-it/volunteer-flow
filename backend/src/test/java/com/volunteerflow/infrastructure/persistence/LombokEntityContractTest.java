@@ -42,15 +42,6 @@ class LombokEntityContractTest {
   }
 
   @Test
-  void registrationCycleExposesAttendanceStatusAccessors() {
-    RegistrationCycle cycle = new RegistrationCycle();
-
-    cycle.setAttendanceStatus("PENDING");
-
-    org.assertj.core.api.Assertions.assertThat(cycle.getAttendanceStatus()).isEqualTo("PENDING");
-  }
-
-  @Test
   void stage5PersistenceEntitiesKeepSafeIdentitySemantics() throws Exception {
     for (String name : new String[] {
         "com.volunteerflow.infrastructure.event.OutboxEvent",

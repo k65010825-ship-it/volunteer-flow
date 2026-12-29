@@ -1,4 +1,4 @@
-package com.volunteerflow.checkin;
+package com.volunteerflow.activity;
 
 import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.Max;
@@ -14,15 +14,17 @@ import org.springframework.validation.annotation.Validated;
 @Getter
 @Setter
 @Validated
-@ConfigurationProperties("volunteerflow.checkin.finalization")
+@ConfigurationProperties("volunteerflow.activity.finalization")
 public class ActivityFinalizationProperties {
   @NotNull
   private Duration scanDelay = Duration.ofSeconds(30);
 
-  @Min(1) @Max(500)
+  @Min(1)
+  @Max(500)
   private int batchSize = 100;
 
-  @Min(1) @Max(100)
+  @Min(1)
+  @Max(100)
   private int maxBatchesPerRun = 10;
 
   @AssertTrue(message = "scan-delay must be at least one millisecond")

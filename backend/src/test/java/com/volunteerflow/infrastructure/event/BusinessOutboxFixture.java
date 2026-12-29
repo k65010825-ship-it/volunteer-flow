@@ -44,11 +44,20 @@ public final class BusinessOutboxFixture {
       if (++insertAttempts == failAtInsert) throw failure;
       return stage(call.getArgument(0));
     });
+    when(outbox.insertBatch(anyList())).thenAnswer(call -> {
+      assertThat(staged).anyMatch(AuditLog.class::isInstance);
+      assertThat(staged).anyMatch(row -> !(row instanceof AuditLog) && !(row instanceof OutboxEvent));
+      List<OutboxEvent> batch = call.getArgument(0);
+      for (OutboxEvent event : batch) {
+        if (++insertAttempts == failAtInsert) throw failure;
+        stage(event);
+      }
+      return batch.size();
+    });
     when(unavailableKafka.publish(any(), any(), any())).thenReturn(
         CompletableFuture.failedFuture(new IllegalStateException("Kafka unavailable")));
     publisher = proxy(new TransactionalOutboxEventPublisher(outbox, codec,
-        new EventTopicRouter("volunteerflow.activity-events.v1", "volunteerflow.registration-events.v1",
-            "volunteerflow.checkin-events.v1"), clock));
+        new EventTopicRouter("volunteerflow.activity-events.v1", "volunteerflow.registration-events.v1"), clock));
   }
 
   public int stage(Object row) {

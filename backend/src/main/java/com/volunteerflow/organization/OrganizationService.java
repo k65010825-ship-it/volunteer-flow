@@ -54,7 +54,6 @@ public class OrganizationService {
           "activity:cancel",
           "registration:review",
           "registration:promote",
-          "checkin:manage",
           "audit:read");
   private static final Set<String> MEMBER_PERMISSIONS =
       Set.of(
@@ -62,7 +61,6 @@ public class OrganizationService {
           "activity:read",
           "registration:create",
           "registration:cancel",
-          "checkin:create",
           "notification:read");
   private final OrganizationMapper organizations;
   private final OrganizationInviteMapper invites;

@@ -16,17 +16,12 @@ public final class DomainEventTypes {
   public static final String REGISTRATION_PROMOTION_EXPIRED = "registration.promotion-expired.v1";
   public static final String REGISTRATION_PROMOTION_ADMIN_ACTION_REQUIRED =
       "registration.promotion-admin-action-required.v1";
-  public static final String CHECKIN_OPENED = "checkin.opened.v1";
-  public static final String CHECKIN_CLOSED = "checkin.closed.v1";
-  public static final String CHECKIN_COMPLETED = "checkin.completed.v1";
-  public static final String CHECKIN_CORRECTED = "checkin.corrected.v1";
 
   public static final Set<String> ALL = Set.of(ACTIVITY_PUBLISHED, ACTIVITY_CHANGED,
       ACTIVITY_CANCELLED, REGISTRATION_SUBMITTED, REGISTRATION_REVIEWED, REGISTRATION_CANCELLED,
       REGISTRATION_PROMOTION_OFFERED, REGISTRATION_PROMOTION_ACCEPTED,
       REGISTRATION_PROMOTION_DECLINED, REGISTRATION_PROMOTION_EXPIRED,
-      REGISTRATION_PROMOTION_ADMIN_ACTION_REQUIRED,
-      CHECKIN_OPENED, CHECKIN_CLOSED, CHECKIN_COMPLETED, CHECKIN_CORRECTED);
+      REGISTRATION_PROMOTION_ADMIN_ACTION_REQUIRED);
 
   private DomainEventTypes() {}
 
@@ -39,9 +34,7 @@ public final class DomainEventTypes {
       return RegistrationStatusPayload.class;
     }
     if (ACTIVITY_PUBLISHED.equals(eventType)) return ActivityStatusPayload.class;
-    if (CHECKIN_CLOSED.equals(eventType)) return CheckinSessionStatusPayload.class;
-    return CHECKIN_COMPLETED.equals(eventType) || CHECKIN_CORRECTED.equals(eventType)
-        ? CheckinStatusPayload.class : NotificationIntentPayload.class;
+    return NotificationIntentPayload.class;
   }
 
   static void validatePayload(String eventType, DomainEventPayload payload) {

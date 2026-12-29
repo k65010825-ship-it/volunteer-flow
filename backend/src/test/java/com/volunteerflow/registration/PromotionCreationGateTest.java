@@ -109,6 +109,7 @@ class PromotionCreationGateTest {
       when(activities.selectByIdForSubmissionRevalidation(11L)).thenReturn(status.equals("MISSING") ? null : activity);
       // Cleanup routing still identifies the existing activity even when the new-offer read rejects it.
       when(activities.selectByIdForUpdate(11L)).thenReturn(activity("FINISHED".equals(status) ? status : "PUBLISHED"));
+      when(activities.selectByIdForShare(11L)).thenReturn(activity("FINISHED".equals(status) ? status : "PUBLISHED"));
       when(positions.selectByIdForUpdate(20L)).thenReturn(position);
       ActivityRegistrationPolicyService policies = new ActivityRegistrationPolicyService(activities,
           positions, mock(ActivityQuestionMapper.class), mock(ActivityPositionQuestionMapper.class),

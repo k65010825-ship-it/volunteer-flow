@@ -77,7 +77,7 @@ class EventPipelineMetricsTest {
         (t, k, j) -> success ? CompletableFuture.completedFuture(new KafkaPublishReceipt(0, 5))
             : CompletableFuture.failedFuture(new IllegalStateException("untrusted secret")),
         new DomainEventCodec(JsonMapper.builder().findAndAddModules().build()),
-        new EventTopicRouter("volunteerflow.activity-events.v1", "volunteerflow.registration-events.v1", "volunteerflow.checkin-events.v1"),
+        new EventTopicRouter("volunteerflow.activity-events.v1", "volunteerflow.registration-events.v1"),
         f.properties, f.clock, metrics));
   }
 }

@@ -99,7 +99,6 @@ class CoreListPaginationTest {
     cycle.setActivityId(11L);
     cycle.setPositionId(401L);
     cycle.setStatus("CONFIRMED");
-    cycle.setAttendanceStatus("PENDING");
     when(cycles.selectActiveOrLatestOwned(21L, List.of(100L))).thenReturn(List.of(cycle));
     var authorization = new OrganizationAuthorizationService(members, roles, grants);
     var activityService = new ActivityService(activities, positions, mock(ActivityQuestionMapper.class),
@@ -149,7 +148,6 @@ class CoreListPaginationTest {
   void ownRegistrationPagingUsesPrincipalAndKeepsBatchProjection() throws Exception {
     mvc.perform(get("/api/v1/users/me/registrations").param("userId", "999"))
         .andExpect(status().isOk()).andExpect(jsonPath("$.data[0].registrationId").value(100))
-        .andExpect(jsonPath("$.data[0].attendanceStatus").value("PENDING"))
         .andExpect(jsonPath("$.meta.total").value(37));
     verify(registrations).selectOwnedByUserPage(any(), eq(21L));
     verify(cycles).selectActiveOrLatestOwned(21L, List.of(100L));

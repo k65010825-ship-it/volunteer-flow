@@ -1,6 +1,5 @@
-package com.volunteerflow.checkin;
+package com.volunteerflow.activity;
 
-import com.volunteerflow.activity.ActivityMapper;
 import com.volunteerflow.activity.ActivityMapper.DueActivityId;
 import com.volunteerflow.infrastructure.web.RequestIdFilter;
 import java.time.Clock;
@@ -43,7 +42,7 @@ public class ActivityFinalizationJob {
     this.clock = clock;
   }
 
-  @Scheduled(fixedDelayString = "${volunteerflow.checkin.finalization.scan-delay:30s}")
+  @Scheduled(fixedDelayString = "${volunteerflow.activity.finalization.scan-delay:30s}")
   public int finalizeBatch() {
     String previousRequestId = MDC.get(RequestIdFilter.MDC_KEY);
     String requestId =
@@ -64,16 +63,13 @@ public class ActivityFinalizationJob {
           try {
             if (finalizer.finalizeOne(due.id(), now)) processed++;
           } catch (RuntimeException failure) {
-            // Do not include arbitrary exception payloads. A later run starts fresh and retries
-            // failed claims.
+            // Do not include arbitrary exception payloads. A later run starts fresh and retries.
             log.warn(
                 "Activity finalization failed activityId={} requestId={}; continuing scan",
                 due.id(),
                 requestId);
           }
         }
-        // Move past the last candidate even if it failed. Never reset a full-page cursor within
-        // this run.
         DueActivityId last = page.get(page.size() - 1);
         cursorEndAt = last.activityEndAt();
         cursorId = last.id();

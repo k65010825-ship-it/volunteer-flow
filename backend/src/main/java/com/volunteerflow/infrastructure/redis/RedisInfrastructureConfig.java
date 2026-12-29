@@ -1,14 +1,15 @@
 package com.volunteerflow.infrastructure.redis;
 
 import com.volunteerflow.activity.ActivityDetailCacheProperties;
-import com.volunteerflow.checkin.DynamicCheckinProperties;
+import com.volunteerflow.infrastructure.metrics.PerformanceMetrics;
 import com.volunteerflow.infrastructure.ratelimit.LocalLoginRateLimiter;
 import com.volunteerflow.infrastructure.ratelimit.RateLimitGuard;
 import com.volunteerflow.infrastructure.ratelimit.RateLimitProperties;
 import com.volunteerflow.infrastructure.ratelimit.RateLimitStore;
 import com.volunteerflow.infrastructure.ratelimit.RateLimitSubjectHasher;
-import com.volunteerflow.infrastructure.ratelimit.RedisFixedWindowRateLimiter;
+import com.volunteerflow.infrastructure.ratelimit.RedisTokenBucketRateLimiter;
 import java.time.Clock;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -18,7 +19,6 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 @EnableConfigurationProperties({
   RedisKeyProperties.class,
   ActivityDetailCacheProperties.class,
-  DynamicCheckinProperties.class,
   RateLimitProperties.class
 })
 public class RedisInfrastructureConfig {
@@ -34,9 +34,8 @@ public class RedisInfrastructureConfig {
   }
 
   @Bean
-  public RateLimitStore rateLimitStore(
-      StringRedisTemplate redis, RedisKeyFactory keys, Clock clock) {
-    return new RedisFixedWindowRateLimiter(redis, keys, clock);
+  public RateLimitStore rateLimitStore(StringRedisTemplate redis, RedisKeyFactory keys) {
+    return new RedisTokenBucketRateLimiter(redis, keys);
   }
 
   @Bean
@@ -50,7 +49,9 @@ public class RedisInfrastructureConfig {
       RateLimitStore store,
       LocalLoginRateLimiter localLogin,
       RateLimitSubjectHasher hasher,
-      RateLimitProperties properties) {
-    return new RateLimitGuard(properties, store, localLogin, hasher);
+      RateLimitProperties properties,
+      ObjectProvider<PerformanceMetrics> metricsProvider) {
+    return new RateLimitGuard(
+        properties, store, localLogin, hasher, metricsProvider.getIfAvailable(PerformanceMetrics::noop));
   }
 }

@@ -114,7 +114,6 @@ public class RegistrationReviewService {
       ActivityRegistrationPolicyService.requireActivityOpenForConfirmation(activity, reviewedAt);
     }
     cycle.setStatus(resultingStatus);
-    cycle.setAttendanceStatus("CONFIRMED".equals(resultingStatus) ? "PENDING" : "NOT_REQUIRED");
     cycle.setWaitlistSequence(null);
     cycle.setReviewedBy(actorId);
     cycle.setReviewedAt(reviewedAt);

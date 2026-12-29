@@ -3,10 +3,10 @@ package com.volunteerflow;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.baomidou.mybatisplus.core.toolkit.IdWorker;
+import com.volunteerflow.activity.ActivityFinalizationJob;
 import com.volunteerflow.activity.ActivityService;
 import com.volunteerflow.auth.AppUser;
 import com.volunteerflow.auth.AppUserMapper;
-import com.volunteerflow.checkin.ActivityFinalizationJob;
 import com.volunteerflow.organization.CreateInviteRequest;
 import com.volunteerflow.organization.OrganizationService;
 import com.volunteerflow.registration.PromotionExpiryJob;
@@ -40,8 +40,6 @@ class Stage3E2eFixtureIT {
   private static final List<String> ORGANIZATION_TABLES_CHILD_FIRST =
       List.of(
           "outbox_event",
-          "checkin_record",
-          "checkin_session",
           "promotion_offer",
           "notification",
           "registration_answer",
@@ -211,7 +209,7 @@ class Stage3E2eFixtureIT {
     assertThat(
             count(
                 "SELECT COUNT(*) FROM registration_cycle WHERE organization_id=?"
-                    + " AND status='CONFIRMED' AND attendance_status='PENDING'",
+                    + " AND status='CONFIRMED'",
                 organization.getId()))
         .isEqualTo(2);
     System.out.println("Stage 3 E2E fixture seeded for exact run prefix " + prefix + ".");
@@ -286,7 +284,7 @@ class Stage3E2eFixtureIT {
     assertThat(
             count(
                 "SELECT COUNT(*) FROM information_schema.tables"
-                    + " WHERE table_schema=DATABASE() AND table_name='checkin_session'"))
+                    + " WHERE table_schema=DATABASE() AND table_name='registration_cycle'"))
         .isEqualTo(1);
   }
 

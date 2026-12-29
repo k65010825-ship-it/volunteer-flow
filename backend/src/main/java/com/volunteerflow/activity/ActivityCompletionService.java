@@ -1,6 +1,5 @@
 package com.volunteerflow.activity;
 
-import com.volunteerflow.checkin.ActivityFinalizationService;
 import com.volunteerflow.infrastructure.web.BusinessException;
 import com.volunteerflow.rbac.OrganizationAuthorizationService;
 import org.springframework.context.annotation.Profile;
@@ -9,7 +8,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
-/** Explicit management command, serialized with registration confirmation and check-in. */
+/** Explicit management command, serialized with registration confirmation. */
 @Service
 @Profile("!test")
 public class ActivityCompletionService {

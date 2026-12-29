@@ -2,7 +2,7 @@ package com.volunteerflow;
 
 import com.volunteerflow.registration.PromotionExpiryProperties;
 import com.volunteerflow.registration.PromotionReconciliationProperties;
-import com.volunteerflow.checkin.ActivityFinalizationProperties;
+import com.volunteerflow.activity.ActivityFinalizationProperties;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
