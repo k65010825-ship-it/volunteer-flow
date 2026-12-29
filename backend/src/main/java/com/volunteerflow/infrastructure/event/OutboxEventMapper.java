@@ -5,6 +5,7 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import org.apache.ibatis.annotations.Delete;
+import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Options;
 import org.apache.ibatis.annotations.Param;
@@ -80,6 +81,48 @@ public interface OutboxEventMapper extends BaseMapper<OutboxEvent> {
       @Param("publishedAt") LocalDateTime publishedAt);
 
   @Update("""
+      <script>
+      UPDATE outbox_event
+      SET status='PUBLISHED',
+          published_partition = <choose>
+            <when test="receipts != null and !receipts.isEmpty()">
+              CASE id
+                <foreach collection="receipts" item="receipt">
+                  WHEN #{receipt.id} THEN #{receipt.partition}
+                </foreach>
+              END
+            </when>
+            <otherwise>published_partition</otherwise>
+          </choose>,
+          published_offset = <choose>
+            <when test="receipts != null and !receipts.isEmpty()">
+              CASE id
+                <foreach collection="receipts" item="receipt">
+                  WHEN #{receipt.id} THEN #{receipt.offset}
+                </foreach>
+              END
+            </when>
+            <otherwise>published_offset</otherwise>
+          </choose>,
+          published_at=#{publishedAt},
+          last_error=NULL,
+          locked_by=NULL,
+          locked_until=NULL
+      WHERE status='PROCESSING' AND locked_by=#{workerId}
+        AND <choose>
+          <when test="receipts != null and !receipts.isEmpty()">
+            id IN <foreach collection="receipts" item="receipt" open="(" separator="," close=")">#{receipt.id}</foreach>
+          </when>
+          <otherwise>1=0</otherwise>
+        </choose>
+      </script>
+      """)
+  int markPublishedBatch(@Param("receipts") List<PublishedReceipt> receipts,
+      @Param("workerId") String workerId, @Param("publishedAt") LocalDateTime publishedAt);
+
+  record PublishedReceipt(Long id, int partition, long offset) {}
+
+  @Update("""
       UPDATE outbox_event SET status='RETRY', retry_count=#{retryCount}, next_retry_at=#{nextRetryAt},
         last_error=#{lastError}, locked_by=NULL, locked_until=NULL
       WHERE id=#{id} AND status='PROCESSING' AND locked_by=#{workerId}
@@ -94,6 +137,31 @@ public interface OutboxEventMapper extends BaseMapper<OutboxEvent> {
       """)
   int markDead(@Param("id") Long id, @Param("workerId") String workerId, @Param("lastError") String lastError);
 
+  @Insert("""
+      <script>
+      <choose>
+        <when test="events != null and !events.isEmpty()">
+          INSERT INTO outbox_event (
+            id, organization_id, event_id, aggregate_type, aggregate_id, event_type,
+            payload_json, topic, message_key, status, retry_count, next_retry_at,
+            create_time, update_time
+          ) VALUES
+          <foreach collection="events" item="event" separator=",">
+            (
+              #{event.id}, #{event.organizationId}, #{event.eventId},
+              #{event.aggregateType}, #{event.aggregateId}, #{event.eventType},
+              #{event.payloadJson}, #{event.topic}, #{event.messageKey},
+              #{event.status}, #{event.retryCount}, #{event.nextRetryAt},
+              #{event.createTime}, #{event.updateTime}
+            )
+          </foreach>
+        </when>
+        <otherwise>SELECT 1 WHERE 1=0</otherwise>
+      </choose>
+      </script>
+      """)
+  int insertBatch(@Param("events") List<OutboxEvent> events);
+
   @Select("""
       <script>
       SELECT id FROM outbox_event
@@ -101,7 +169,7 @@ public interface OutboxEventMapper extends BaseMapper<OutboxEvent> {
       <if test="cursorTime != null and cursorId != null">
         AND (published_at&gt;#{cursorTime} OR (published_at=#{cursorTime} AND id&gt;#{cursorId}))
       </if>
-      ORDER BY published_at, id LIMIT #{limit}
+      ORDER BY published_at, id LIMIT #{limit} FOR UPDATE SKIP LOCKED
       </script>
       """)
   List<Long> selectPublishedIdsBefore(@Param("cutoff") LocalDateTime cutoff,

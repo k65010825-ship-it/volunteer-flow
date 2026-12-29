@@ -4,10 +4,16 @@ spring:
   config:
     import: optional:file:./config/application-local.yml
   datasource:
-    url: jdbc:mysql://${DB_HOST:192.168.40.144}:${DB_PORT:3307}/${DB_NAME:volunteer_flow}?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai
+    url: jdbc:mysql://${DB_HOST:192.168.40.144}:${DB_PORT:3307}/${DB_NAME:volunteer_flow}?useUnicode=true&characterEncoding=utf8&connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true&rewriteBatchedStatements=true&cachePrepStmts=true&prepStmtCacheSize=250&prepStmtCacheSqlLimit=2048
     username: ${DB_USERNAME}
     password: ${DB_PASSWORD}
     driver-class-name: com.mysql.cj.jdbc.Driver
+    hikari:
+      maximum-pool-size: ${DB_POOL_MAX_SIZE:32}
+      minimum-idle: ${DB_POOL_MIN_IDLE:8}
+      connection-timeout: ${DB_POOL_CONNECTION_TIMEOUT_MS:5000}
+      idle-timeout: 300000
+      max-lifetime: 1800000
   flyway:
     enabled: true
     locations: classpath:db/migration
@@ -28,19 +34,24 @@ volunteerflow:
     topics:
       activity: ${KAFKA_ACTIVITY_TOPIC:volunteerflow.activity-events.v1}
       registration: ${KAFKA_REGISTRATION_TOPIC:volunteerflow.registration-events.v1}
-      checkin: ${KAFKA_CHECKIN_TOPIC:volunteerflow.checkin-events.v1}
     poll-interval: ${OUTBOX_POLL_INTERVAL:1s}
     batch-size: ${OUTBOX_BATCH_SIZE:100}
     lease: ${OUTBOX_LEASE:60s}
     send-timeout: ${OUTBOX_SEND_TIMEOUT:10s}
     retry-initial: ${OUTBOX_RETRY_INITIAL:5s}
     retry-max: ${OUTBOX_RETRY_MAX:5m}
+    consumer-retry-initial: ${KAFKA_CONSUMER_RETRY_INITIAL:1s}
+    consumer-retry-max: ${KAFKA_CONSUMER_RETRY_MAX:5s}
+    consumer-retry-attempts: ${KAFKA_CONSUMER_RETRY_ATTEMPTS:3}
     retention: ${OUTBOX_RETENTION:7d}
     retention-interval: ${OUTBOX_RETENTION_INTERVAL:1h}
     retention-batch-size: ${OUTBOX_RETENTION_BATCH_SIZE:100}
   rate-limit:
     enabled: ${RATE_LIMIT_ENABLED:true}
     key-secret: ${RATE_LIMIT_KEY_SECRET:}
+    register:
+      limit: ${RATE_LIMIT_REGISTER_IP_LIMIT:5}
+      window: ${RATE_LIMIT_REGISTER_IP_WINDOW:5m}
     login:
       ip:
         limit: ${RATE_LIMIT_LOGIN_IP_LIMIT:20}
@@ -51,15 +62,13 @@ volunteerflow:
     registration:
       limit: ${RATE_LIMIT_REGISTRATION_LIMIT:3}
       window: ${RATE_LIMIT_REGISTRATION_WINDOW:10s}
+    registration-activity:
+      limit: ${RATE_LIMIT_REGISTRATION_ACTIVITY_LIMIT:200}
+      window: ${RATE_LIMIT_REGISTRATION_ACTIVITY_WINDOW:1s}
+      burst-capacity: ${RATE_LIMIT_REGISTRATION_ACTIVITY_BURST:200}
     promotion-response:
       limit: ${RATE_LIMIT_PROMOTION_LIMIT:5}
       window: ${RATE_LIMIT_PROMOTION_WINDOW:1m}
-    static-checkin:
-      limit: ${RATE_LIMIT_STATIC_CHECKIN_LIMIT:5}
-      window: ${RATE_LIMIT_STATIC_CHECKIN_WINDOW:1m}
-    dynamic-checkin:
-      limit: ${RATE_LIMIT_DYNAMIC_CHECKIN_LIMIT:10}
-      window: ${RATE_LIMIT_DYNAMIC_CHECKIN_WINDOW:1m}
     local-login:
       max-entries: ${RATE_LIMIT_LOCAL_LOGIN_MAX_ENTRIES:10000}
       cleanup-interval: ${RATE_LIMIT_LOCAL_LOGIN_CLEANUP_INTERVAL:1m}
@@ -67,15 +76,13 @@ volunteerflow:
     activity-detail:
       ttl: ${ACTIVITY_DETAIL_CACHE_TTL:5m}
       max-jitter: ${ACTIVITY_DETAIL_CACHE_MAX_JITTER:60s}
-  checkin:
+      null-ttl: ${ACTIVITY_DETAIL_CACHE_NULL_TTL:30s}
+      form-ttl: ${REGISTRATION_FORM_CACHE_TTL:10m}
+  activity:
     finalization:
       scan-delay: ${ACTIVITY_FINALIZATION_SCAN_DELAY:30s}
       batch-size: ${ACTIVITY_FINALIZATION_BATCH_SIZE:100}
       max-batches-per-run: ${ACTIVITY_FINALIZATION_MAX_BATCHES_PER_RUN:10}
-    dynamic-code:
-      window: ${DYNAMIC_CHECKIN_WINDOW:30s}
-      ttl: ${DYNAMIC_CHECKIN_TTL:45s}
-      token-bytes: ${DYNAMIC_CHECKIN_TOKEN_BYTES:24}
   registration:
     promotion-reconciliation:
       scan-delay: ${PROMOTION_RECONCILIATION_SCAN_DELAY:30s}
@@ -112,7 +119,11 @@ management:
   endpoints:
     web:
       exposure:
-        include: health,info,metrics
+        include: health,info,metrics,prometheus
+  metrics:
+    distribution:
+      percentiles-histogram:
+        volunteerflow.registration.duration: true
   endpoint:
     health:
       show-details: never
@@ -129,6 +140,11 @@ management:
 server:
   shutdown: graceful
   forward-headers-strategy: native
+  tomcat:
+    threads:
+      max: ${TOMCAT_MAX_THREADS:200}
+      min-spare: ${TOMCAT_MIN_SPARE_THREADS:20}
+    accept-count: ${TOMCAT_ACCEPT_COUNT:200}
 
 logging:
   pattern:

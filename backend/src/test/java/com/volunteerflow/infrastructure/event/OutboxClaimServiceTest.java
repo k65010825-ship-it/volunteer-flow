@@ -91,6 +91,28 @@ class RelayFixture {
           }
           return ((List<?>) a[0]).size();
         }
+        if (name.equals("markPublishedBatch")) {
+          if (failPublished) throw new IllegalStateException("DB unavailable");
+          @SuppressWarnings("unchecked")
+          List<OutboxEventMapper.PublishedReceipt> receipts =
+              (List<OutboxEventMapper.PublishedReceipt>) a[0];
+          String owner = (String) a[1];
+          LocalDateTime publishedAt = (LocalDateTime) a[2];
+          int updated = 0;
+          for (OutboxEventMapper.PublishedReceipt receipt : receipts) {
+            OutboxEvent row = rows.get(receipt.id());
+            if (row != null && "PROCESSING".equals(row.getStatus()) && Objects.equals(row.getLockedBy(), owner)) {
+              row.setPublishedPartition(receipt.partition());
+              row.setPublishedOffset(receipt.offset());
+              row.setPublishedAt(publishedAt);
+              row.setStatus("PUBLISHED");
+              row.setLockedBy(null);
+              row.setLockedUntil(null);
+              updated++;
+            }
+          }
+          return updated;
+        }
         if (name.startsWith("mark")) {
           OutboxEvent row = rows.get(a[0]);
           if (!row.getStatus().equals("PROCESSING") || !Objects.equals(row.getLockedBy(), a[1])) return 0;
@@ -124,17 +146,20 @@ class RelayFixture {
     @SuppressWarnings("unchecked") T result = (T) proxy.getProxy(); return result;
   }
   OutboxEvent row(long id, String status) {
+    return row(id, status, 3001L);
+  }
+  OutboxEvent row(long id, String status, long activityId) {
     OutboxEvent row = new OutboxEvent(); row.setId(id); row.setStatus(status); row.setRetryCount(0);
     row.setEventId("b1445338-156d-41e3-a131-8f349282125d"); row.setOrganizationId(1001L);
     row.setAggregateType("REGISTRATION"); row.setAggregateId("2001"); row.setEventType("registration.submitted.v1");
-    row.setTopic("volunteerflow.registration-events.v1"); row.setMessageKey("1001:3001");
+    row.setTopic("volunteerflow.registration-events.v1"); row.setMessageKey("1001:" + activityId);
     row.setPayloadJson("""
         {"eventId":"b1445338-156d-41e3-a131-8f349282125d","eventType":"registration.submitted.v1",
         "occurredAt":"2026-10-18T14:30:00Z","organizationId":1001,"aggregateType":"REGISTRATION",
-        "aggregateId":"2001","activityId":3001,"requestId":"request-1","payload":{"userId":9,
+        "aggregateId":"2001","activityId":%d,"requestId":"request-1","payload":{"userId":9,
         "notificationType":"REGISTRATION_SUBMITTED","title":"Result","content":"Confirmed",
         "businessType":"REGISTRATION","businessId":2001}}
-        """);
+        """.formatted(activityId));
     rows.put(id, row); return row;
   }
   static class TestTransactions extends AbstractPlatformTransactionManager {

@@ -142,4 +142,53 @@ class FlywayMigrationContractTest {
     assertThat(path).exists();
     return Files.readString(path, StandardCharsets.UTF_8);
   }
+
+  @Test
+  void concurrencyMigrationAddsCoveringIndexesWithoutPhysicalForeignKeys() throws IOException {
+    Path path = MIGRATION_DIRECTORY.resolve("V11__optimize_registration_concurrency_indexes.sql");
+    assertThat(path).exists();
+    String v11 = Files.readString(path, StandardCharsets.UTF_8);
+    assertThat(v11)
+        .contains("KEY idx_cycle_position_status_waitlist_seq (position_id, status, waitlist_sequence)")
+        .contains("KEY idx_promotion_offer_position_status_expires (position_id, status, expires_at)");
+    assertThat(PHYSICAL_REFERENCE.matcher(v11).find()).isFalse();
+  }
+
+  @Test
+  void v12MigrationRemovesCheckinTablesColumnAndPermissions() throws IOException {
+    Path path = MIGRATION_DIRECTORY.resolve("V12__remove_checkin_feature.sql");
+    assertThat(path).exists();
+    String v12 = Files.readString(path, StandardCharsets.UTF_8);
+    assertThat(v12)
+        .contains("DROP TABLE IF EXISTS checkin_record;")
+        .contains("DROP TABLE IF EXISTS checkin_session;")
+        .contains("DROP COLUMN attendance_status")
+        .contains("'checkin:create', 'checkin:manage'");
+    assertThat(PHYSICAL_REFERENCE.matcher(v12).find()).isFalse();
+  }
+
+  @Test
+  void applicationUsesUtcAndMappersNeverCallCurrentTimestamp() throws IOException {
+    String applicationYml =
+        Files.readString(Path.of("src/main/resources/application.yml"), StandardCharsets.UTF_8);
+    assertThat(applicationYml)
+        .contains("connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true")
+        .doesNotContain("serverTimezone=Asia/Shanghai");
+    try (var stream = Files.walk(Path.of("src/main/java"))) {
+      List<Path> offenders =
+          stream
+              .filter(p -> p.toString().endsWith(".java"))
+              .filter(
+                  p -> {
+                    try {
+                      return Files.readString(p, StandardCharsets.UTF_8)
+                          .contains("CURRENT_TIMESTAMP(");
+                    } catch (IOException ex) {
+                      throw new RuntimeException(ex);
+                    }
+                  })
+              .toList();
+      assertThat(offenders).isEmpty();
+    }
+  }
 }

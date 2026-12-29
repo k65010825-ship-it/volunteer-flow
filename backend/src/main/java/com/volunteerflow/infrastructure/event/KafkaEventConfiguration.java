@@ -43,10 +43,15 @@ public class KafkaEventConfiguration {
     config.put(ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG, StringSerializer.class);
     config.put(ProducerConfig.ACKS_CONFIG, "all");
     config.put(ProducerConfig.ENABLE_IDEMPOTENCE_CONFIG, true);
-    config.put(ProducerConfig.MAX_BLOCK_MS_CONFIG, properties.getSendTimeout().toMillis());
-    config.put(ProducerConfig.REQUEST_TIMEOUT_MS_CONFIG, (int) properties.getSendTimeout().toMillis());
-    config.put(ProducerConfig.DELIVERY_TIMEOUT_MS_CONFIG, (int) properties.getSendTimeout().toMillis());
-    config.put(ProducerConfig.LINGER_MS_CONFIG, 0);
+    int sendTimeoutMs = Math.toIntExact(properties.getSendTimeout().toMillis());
+    int lingerMs = 5;
+    int requestTimeoutMs = Math.max(1000, sendTimeoutMs - lingerMs);
+    int deliveryTimeoutMs = Math.max(sendTimeoutMs, requestTimeoutMs + lingerMs);
+    config.put(ProducerConfig.MAX_BLOCK_MS_CONFIG, (long) sendTimeoutMs);
+    config.put(ProducerConfig.REQUEST_TIMEOUT_MS_CONFIG, requestTimeoutMs);
+    config.put(ProducerConfig.DELIVERY_TIMEOUT_MS_CONFIG, deliveryTimeoutMs);
+    config.put(ProducerConfig.LINGER_MS_CONFIG, lingerMs);
+    config.put(ProducerConfig.BATCH_SIZE_CONFIG, 32768);
     return new DefaultKafkaProducerFactory<>(config);
   }
 

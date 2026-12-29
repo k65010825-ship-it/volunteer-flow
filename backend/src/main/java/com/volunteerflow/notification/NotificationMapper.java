@@ -75,7 +75,7 @@ public interface NotificationMapper extends BaseMapper<Notification> {
   @Update(
       """
       UPDATE notification
-      SET read_at=CURRENT_TIMESTAMP(6), update_time=CURRENT_TIMESTAMP(6)
+      SET read_at=UTC_TIMESTAMP(6), update_time=UTC_TIMESTAMP(6)
       WHERE id=#{notificationId} AND user_id=#{userId} AND read_at IS NULL
       """)
   int markRead(
@@ -92,7 +92,7 @@ public interface NotificationMapper extends BaseMapper<Notification> {
   @Update(
       """
       UPDATE notification
-      SET read_at=CURRENT_TIMESTAMP(6), update_time=CURRENT_TIMESTAMP(6)
+      SET read_at=UTC_TIMESTAMP(6), update_time=UTC_TIMESTAMP(6)
       WHERE user_id=#{userId} AND read_at IS NULL
       """)
   int markAllRead(@Param("userId") Long userId);

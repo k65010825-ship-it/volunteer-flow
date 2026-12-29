@@ -10,66 +10,9 @@ import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Options;
 import org.apache.ibatis.annotations.Select;
-import org.apache.ibatis.annotations.Update;
 
 @Mapper
 public interface RegistrationCycleMapper extends BaseMapper<RegistrationCycle> {
-  @Select("""
-      SELECT COUNT(*) FROM registration_cycle c FORCE INDEX (idx_cycle_activity_status_id)
-      LEFT JOIN registration_cycle newer
-        ON newer.registration_id=c.registration_id AND newer.cycle_number > c.cycle_number
-      WHERE c.organization_id=#{organizationId} AND c.activity_id=#{activityId}
-        AND c.status='CONFIRMED' AND newer.id IS NULL
-      """)
-  @Options(useCache = false)
-  long countCurrentConfirmedForActivity(@Param("organizationId") Long organizationId,
-      @Param("activityId") Long activityId);
-
-  /** Join the exact cycle, tenant, activity and member; invalid/old-cycle records cannot grant attendance. */
-  @Update("""
-      UPDATE registration_cycle c FORCE INDEX (idx_cycle_activity_status_id)
-      LEFT JOIN registration_cycle newer
-        ON newer.registration_id=c.registration_id AND newer.cycle_number > c.cycle_number
-      LEFT JOIN checkin_record r ON r.activity_id=c.activity_id AND r.user_id=c.user_id
-        AND r.organization_id=c.organization_id AND r.registration_cycle_id=c.id AND r.status='VALID'
-      SET c.attendance_status=CASE WHEN r.id IS NOT NULL THEN 'CHECKED_IN' ELSE 'NO_SHOW' END,
-          c.version=c.version+1
-      WHERE c.organization_id=#{organizationId} AND c.activity_id=#{activityId}
-        AND c.status='CONFIRMED' AND newer.id IS NULL
-      """)
-  int finalizeCurrentConfirmedAttendance(@Param("organizationId") Long organizationId,
-      @Param("activityId") Long activityId);
-
-  /** Called only after activity/session and membership locks. Never resurrect an old cycle. */
-  @Select("""
-      SELECT c.* FROM registration_cycle c
-      WHERE c.organization_id=#{organizationId} AND c.activity_id=#{activityId}
-        AND c.user_id=#{userId} AND c.status='CONFIRMED'
-        AND NOT EXISTS (
-          SELECT 1 FROM registration_cycle newer
-          WHERE newer.registration_id=c.registration_id AND newer.cycle_number > c.cycle_number
-        )
-      ORDER BY c.cycle_number DESC,c.id DESC LIMIT 1 FOR UPDATE
-      """)
-  @Options(flushCache = Options.FlushCachePolicy.TRUE, useCache = false)
-  RegistrationCycle selectEffectiveConfirmedForUpdate(
-      @Param("organizationId") Long organizationId,
-      @Param("activityId") Long activityId,
-      @Param("userId") Long userId);
-
-  @Update("""
-      UPDATE registration_cycle SET attendance_status='CHECKED_IN',version=version+1
-      WHERE id=#{cycleId} AND organization_id=#{organizationId} AND activity_id=#{activityId}
-        AND user_id=#{userId} AND status='CONFIRMED' AND version=#{version}
-        AND attendance_status IN ('PENDING','NO_SHOW')
-      """)
-  int markCheckedIn(
-      @Param("cycleId") Long cycleId,
-      @Param("organizationId") Long organizationId,
-      @Param("activityId") Long activityId,
-      @Param("userId") Long userId,
-      @Param("version") Integer version);
-
   @Select("SELECT * FROM registration_cycle WHERE id=#{cycleId} FOR UPDATE")
   RegistrationCycle selectByIdForUpdate(@Param("cycleId") Long cycleId);
 
@@ -126,14 +69,14 @@ public interface RegistrationCycleMapper extends BaseMapper<RegistrationCycle> {
               AND o.organization_id=c.organization_id
               AND o.activity_id=c.activity_id
               AND o.status='PENDING'
-              AND o.expires_at > CURRENT_TIMESTAMP(6)
+              AND o.expires_at > UTC_TIMESTAMP(6)
           )
         )
         AND NOT EXISTS (
           SELECT 1 FROM promotion_offer o
           WHERE c.status='WAITLISTED' AND o.registration_cycle_id=c.id
             AND o.organization_id=c.organization_id AND o.activity_id=c.activity_id
-            AND (o.status<>'PENDING' OR o.expires_at <= CURRENT_TIMESTAMP(6))
+            AND (o.status<>'PENDING' OR o.expires_at <= UTC_TIMESTAMP(6))
         )
       ORDER BY c.user_id
       """)

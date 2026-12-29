@@ -36,7 +36,7 @@ class NotificationConsumerConfigurationTest {
   final NotificationConsumerConfiguration configuration = new NotificationConsumerConfiguration();
 
   @Test
-  void startsBrokerlessAndRegistersExactlyThreeTopicsWithRecordAcknowledgement() {
+  void startsBrokerlessAndRegistersActivityAndRegistrationTopicsWithRecordAcknowledgement() {
     NotificationConsumerFixture f = new NotificationConsumerFixture();
     new ApplicationContextRunner().withConfiguration(AutoConfigurations.of(KafkaAutoConfiguration.class))
         .withUserConfiguration(KafkaEventConfiguration.class, NotificationConsumerConfiguration.class)
@@ -53,7 +53,7 @@ class NotificationConsumerConfigurationTest {
           var container = registry.getListenerContainers().iterator().next();
           assertThat(container.isRunning()).isFalse();
           assertThat(container.getContainerProperties().getTopics()).containsExactlyInAnyOrder(
-              "volunteerflow.activity-events.v1", "volunteerflow.registration-events.v1", "volunteerflow.checkin-events.v1");
+              "volunteerflow.activity-events.v1", "volunteerflow.registration-events.v1");
           assertThat(container.getContainerProperties().getGroupId()).isEqualTo("volunteerflow-notification-v1");
           assertThat(container.getContainerProperties().getAckMode()).isEqualTo(ContainerProperties.AckMode.RECORD);
           assertThat(container.getContainerProperties().isMissingTopicsFatal()).isFalse();
@@ -72,12 +72,11 @@ class NotificationConsumerConfigurationTest {
         .withBean(DomainEventCodec.class, () -> f.codec).withBean(NotificationEventHandler.class, () -> f.handler)
         .withBean(KafkaNotificationListener.class, () -> new KafkaNotificationListener(f.codec, f.handler, observation.metrics))
         .withPropertyValues("volunteerflow.events.consumer-auto-startup=false", "volunteerflow.events.consumer-group=custom-group",
-            "volunteerflow.events.topics.activity=custom-activity", "volunteerflow.events.topics.registration=custom-registration",
-            "volunteerflow.events.topics.checkin=custom-checkin")
+            "volunteerflow.events.topics.activity=custom-activity", "volunteerflow.events.topics.registration=custom-registration")
         .run(context -> {
           assertThat(context).hasNotFailed();
           var container = context.getBean(KafkaListenerEndpointRegistry.class).getListenerContainers().iterator().next();
-          assertThat(container.getContainerProperties().getTopics()).containsExactlyInAnyOrder("custom-activity", "custom-registration", "custom-checkin");
+          assertThat(container.getContainerProperties().getTopics()).containsExactlyInAnyOrder("custom-activity", "custom-registration");
           assertThat(container.getContainerProperties().getGroupId()).isEqualTo("custom-group");
         });
   }
@@ -88,7 +87,11 @@ class NotificationConsumerConfigurationTest {
     KafkaNotificationListener listener = new KafkaNotificationListener(f.codec, f.handler, observation.metrics);
     List<ProducerRecord<Object, Object>> published = new ArrayList<>();
     KafkaOperations<Object, Object> broker = broker(published);
-    DefaultErrorHandler errors = configuration.notificationErrorHandler(configuration.notificationDeadLetterRecoverer(broker, new KafkaEventProperties(), observation.provider()));
+    KafkaEventProperties retryProps = new KafkaEventProperties();
+    retryProps.setConsumerRetryInitial(java.time.Duration.ofMillis(1));
+    retryProps.setConsumerRetryMax(java.time.Duration.ofMillis(2));
+    retryProps.setConsumerRetryAttempts(2);
+    DefaultErrorHandler errors = configuration.notificationErrorHandler(configuration.notificationDeadLetterRecoverer(broker, retryProps, observation.provider()), retryProps);
     var record = KafkaNotificationListenerTest.record("private-event-content { malformed");
     try {
       for (int attempt = 1; attempt <= 3; attempt++) {
@@ -135,7 +138,11 @@ class NotificationConsumerConfigurationTest {
     KafkaOperations<Object, Object> broker = broker(published);
     when(broker.send(any(ProducerRecord.class))).thenReturn(CompletableFuture.failedFuture(
         new IllegalStateException("RAW_BROKER_EXCEPTION password=SECRET private-event-content")));
-    DefaultErrorHandler errors = configuration.notificationErrorHandler(configuration.notificationDeadLetterRecoverer(broker, new KafkaEventProperties(), observation.provider()));
+    KafkaEventProperties retryProps = new KafkaEventProperties();
+    retryProps.setConsumerRetryInitial(java.time.Duration.ofMillis(1));
+    retryProps.setConsumerRetryMax(java.time.Duration.ofMillis(2));
+    retryProps.setConsumerRetryAttempts(2);
+    DefaultErrorHandler errors = configuration.notificationErrorHandler(configuration.notificationDeadLetterRecoverer(broker, retryProps, observation.provider()), retryProps);
     Logger root = (Logger) LoggerFactory.getLogger(Logger.ROOT_LOGGER_NAME);
     ListAppender<ILoggingEvent> capture = new ListAppender<>(); capture.start(); root.addAppender(capture);
     var record = KafkaNotificationListenerTest.record("private-event-content");

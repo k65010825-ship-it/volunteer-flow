@@ -1,6 +1,7 @@
 package com.volunteerflow.infrastructure.event;
 
 import java.time.*;
+import java.util.List;
 import java.util.concurrent.ThreadLocalRandom;
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Service;
@@ -19,6 +20,13 @@ public class OutboxStateService {
 
   public boolean markPublished(OutboxEvent row, String owner, KafkaPublishReceipt receipt) {
     return outbox.markPublished(row.getId(), owner, receipt.partition(), receipt.offset(), now()) == 1;
+  }
+
+  public int markPublishedBatch(List<OutboxEventMapper.PublishedReceipt> receipts, String owner) {
+    if (receipts == null || receipts.isEmpty()) {
+      return 0;
+    }
+    return outbox.markPublishedBatch(receipts, owner, now());
   }
 
   public boolean markRetry(OutboxEvent row, String owner) {

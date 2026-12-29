@@ -122,13 +122,13 @@ abstract class Stage5IntegrationSupport {
         """);
     for (long user : List.of(101L, 102L, 103L)) jdbc.update("""
         INSERT INTO organization_member(id,organization_id,user_id,role_id,status,joined_at)
-        VALUES (?,1001,?,1,'ACTIVE',CURRENT_TIMESTAMP(6))
+        VALUES (?,1001,?,1,'ACTIVE',UTC_TIMESTAMP(6))
         """, user, user);
     waitForBroker();
     try (var admin = admin()) {
       List<NewTopic> create = new ArrayList<>();
       Set<String> names = admin.listTopics().names().get(10, TimeUnit.SECONDS);
-      for (String topic : List.of("volunteerflow.activity-events.v1", REGISTRATION, "volunteerflow.checkin-events.v1")) {
+      for (String topic : List.of("volunteerflow.activity-events.v1", REGISTRATION)) {
         for (String name : List.of(topic, topic + ".DLT")) if (!names.contains(name)) create.add(new NewTopic(name, 1, (short) 1));
       }
       if (!create.isEmpty()) admin.createTopics(create).all().get(15, TimeUnit.SECONDS);

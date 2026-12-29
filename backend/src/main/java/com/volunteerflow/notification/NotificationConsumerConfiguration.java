@@ -31,7 +31,7 @@ import org.springframework.kafka.listener.ContainerProperties;
 import org.springframework.kafka.listener.DeadLetterPublishingRecoverer;
 import org.springframework.kafka.listener.DefaultErrorHandler;
 import org.springframework.kafka.listener.MessageListenerContainer;
-import org.springframework.util.backoff.FixedBackOff;
+import org.springframework.kafka.support.ExponentialBackOffWithMaxRetries;
 
 @Configuration(proxyBeanMethods = false)
 @EnableKafka
@@ -67,8 +67,15 @@ public class NotificationConsumerConfiguration {
   }
 
   @Bean
-  DefaultErrorHandler notificationErrorHandler(DeadLetterPublishingRecoverer notificationDeadLetterRecoverer) {
-    DefaultErrorHandler errors = new DefaultErrorHandler(notificationDeadLetterRecoverer, new FixedBackOff(0L, 2L)) {
+  DefaultErrorHandler notificationErrorHandler(
+      DeadLetterPublishingRecoverer notificationDeadLetterRecoverer,
+      KafkaEventProperties properties) {
+    ExponentialBackOffWithMaxRetries backOff =
+        new ExponentialBackOffWithMaxRetries(properties.getConsumerRetryAttempts());
+    backOff.setInitialInterval(properties.getConsumerRetryInitial().toMillis());
+    backOff.setMultiplier(2.0);
+    backOff.setMaxInterval(properties.getConsumerRetryMax().toMillis());
+    DefaultErrorHandler errors = new DefaultErrorHandler(notificationDeadLetterRecoverer, backOff) {
       @Override
       public boolean handleOne(Exception failure, ConsumerRecord<?, ?> record, Consumer<?, ?> consumer,
           MessageListenerContainer container) {

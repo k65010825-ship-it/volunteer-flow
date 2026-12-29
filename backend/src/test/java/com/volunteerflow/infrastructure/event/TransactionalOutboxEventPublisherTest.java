@@ -45,7 +45,7 @@ class TransactionalOutboxEventPublisherTest {
   @BeforeEach
   void setUp() {
     TransactionalOutboxEventPublisher target = new TransactionalOutboxEventPublisher(mapper,
-        codec, new EventTopicRouter("activity-topic", "registration-topic", "checkin-topic"),
+        codec, new EventTopicRouter("activity-topic", "registration-topic"),
         Clock.fixed(NOW, ZoneId.of("Asia/Shanghai")));
     ProxyFactory proxy = new ProxyFactory(target);
     proxy.addAdvice(new TransactionInterceptor(transactions, new AnnotationTransactionAttributeSource()));
@@ -54,6 +54,12 @@ class TransactionalOutboxEventPublisherTest {
       assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isTrue();
       rows.add(call.getArgument(0));
       return 1;
+    });
+    when(mapper.insertBatch(anyList())).thenAnswer(call -> {
+      assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isTrue();
+      List<OutboxEvent> batch = call.getArgument(0);
+      rows.addAll(batch);
+      return batch.size();
     });
   }
 
@@ -99,10 +105,8 @@ class TransactionalOutboxEventPublisherTest {
   @Test
   void codecRestoresTheTypedPayloadFromEventType() {
     for (String type : DomainEventTypes.ALL) {
-      DomainEventPayload payload = type.equals("checkin.completed.v1") || type.equals("checkin.corrected.v1")
-          ? new CheckinStatusPayload(9L, 11L, 12L, "DYNAMIC_CODE")
-          : type.equals("activity.published.v1") ? new ActivityStatusPayload(7L, "PUBLISHED")
-          : type.equals("checkin.closed.v1") ? new CheckinSessionStatusPayload(7L, 11L, "CLOSED")
+      DomainEventPayload payload = type.equals("activity.published.v1")
+          ? new ActivityStatusPayload(7L, "PUBLISHED")
           : List.of("registration.cancelled.v1", "registration.promotion-accepted.v1",
               "registration.promotion-declined.v1").contains(type)
               ? new RegistrationStatusPayload(9L, 9L, 2001L, "CANCELED", null) : intent(9L);
@@ -114,30 +118,22 @@ class TransactionalOutboxEventPublisherTest {
   }
 
   @Test
-  void activityPublicationAndSessionClosureRoundTripAsFactsWithoutNotification() {
-    var commands = List.of(
-        new DomainEventCommand(1001L, 3001L, "ACTIVITY", "3001", "activity.published.v1",
-            new ActivityStatusPayload(7L, "PUBLISHED")),
-        new DomainEventCommand(1001L, 3001L, "CHECKIN_SESSION", "11", "checkin.closed.v1",
-            new CheckinSessionStatusPayload(7L, 11L, "CLOSED")));
-    for (DomainEventCommand command : commands) {
-      transaction.execute(status -> publisher.publish(command));
-      OutboxEvent row = rows.get(rows.size() - 1);
-      DomainEventEnvelope event = codec.decode(row.getPayloadJson());
-      assertThat(event.payload()).isEqualTo(command.payload());
-      assertThat(row.getPayloadJson()).doesNotContain("notificationType", "title", "content", "reason", "userId");
-      assertThat(event.occurredAt()).isEqualTo(NOW);
-      assertThat(row.getMessageKey()).isEqualTo("1001:3001");
-      assertThat(row.getTopic()).isEqualTo(command.eventType().startsWith("activity.") ? "activity-topic" : "checkin-topic");
-      assertThatThrownBy(() -> new DomainEventCommand(1001L, 3001L, command.aggregateType(),
-          command.aggregateId(), command.eventType(), intent(9L))).isInstanceOf(IllegalArgumentException.class);
-    }
-    assertThat(rows).hasSize(2);
+  void activityPublicationRoundTripsAsFactWithoutNotification() {
+    DomainEventCommand command = new DomainEventCommand(1001L, 3001L, "ACTIVITY", "3001",
+        "activity.published.v1", new ActivityStatusPayload(7L, "PUBLISHED"));
+    transaction.execute(status -> publisher.publish(command));
+    OutboxEvent row = rows.get(rows.size() - 1);
+    DomainEventEnvelope event = codec.decode(row.getPayloadJson());
+    assertThat(event.payload()).isEqualTo(command.payload());
+    assertThat(row.getPayloadJson()).doesNotContain("notificationType", "title", "content", "reason", "userId");
+    assertThat(event.occurredAt()).isEqualTo(NOW);
+    assertThat(row.getMessageKey()).isEqualTo("1001:3001");
+    assertThat(row.getTopic()).isEqualTo("activity-topic");
+    assertThatThrownBy(() -> new DomainEventCommand(1001L, 3001L, command.aggregateType(),
+        command.aggregateId(), command.eventType(), intent(9L))).isInstanceOf(IllegalArgumentException.class);
+    assertThat(rows).hasSize(1);
     assertThatThrownBy(() -> new ActivityStatusPayload(0L, "PUBLISHED")).isInstanceOf(IllegalArgumentException.class);
     assertThatThrownBy(() -> new ActivityStatusPayload(7L, " ")).isInstanceOf(IllegalArgumentException.class);
-    assertThatThrownBy(() -> new CheckinSessionStatusPayload(0L, 11L, "CLOSED")).isInstanceOf(IllegalArgumentException.class);
-    assertThatThrownBy(() -> new CheckinSessionStatusPayload(7L, 0L, "CLOSED")).isInstanceOf(IllegalArgumentException.class);
-    assertThatThrownBy(() -> new CheckinSessionStatusPayload(7L, 11L, "")).isInstanceOf(IllegalArgumentException.class);
   }
 
   @Test
@@ -159,10 +155,12 @@ class TransactionalOutboxEventPublisherTest {
   }
 
   @Test
-  void publishManyDeduplicatesRecipientsAndCreatesOneOutboxRowPerUser() {
+  void publishManyDeduplicatesRecipientsAndInsertsInBatch() {
     int count = transaction.execute(status -> publisher.publishMany(List.of(9L, 10L, 9L), template()));
     assertThat(count).isEqualTo(2);
     assertThat(rows).hasSize(2);
+    verify(mapper, times(1)).insertBatch(anyList());
+    verify(mapper, never()).insert(any(OutboxEvent.class));
     assertThat(rows).extracting(OutboxEvent::getId).doesNotHaveDuplicates();
     assertThat(rows).extracting(OutboxEvent::getEventId).doesNotHaveDuplicates();
     assertThat(rows).extracting(row -> UUID.fromString(row.getEventId())).doesNotContainNull();
@@ -172,19 +170,6 @@ class TransactionalOutboxEventPublisherTest {
       assertThat(row.getTopic()).isEqualTo("registration-topic");
       assertThat(row.getPayloadJson()).doesNotContain("userIds", "recipients");
     }
-  }
-
-  @Test
-  void publishesCheckinFactWithoutCreatingNotificationIntent() {
-    UUID eventId = transaction.execute(status -> publisher.publish(command("checkin.completed.v1",
-        new CheckinStatusPayload(9L, 11L, 12L, "MANUAL"))));
-    assertThat(rows).hasSize(1);
-    DomainEventEnvelope fact = codec.decode(rows.get(0).getPayloadJson());
-    assertThat(fact.eventId()).isEqualTo(eventId);
-    assertThat(fact.payload()).isEqualTo(new CheckinStatusPayload(9L, 11L, 12L, "MANUAL"));
-    assertThat(fact.requestId()).isNull();
-    assertThat(rows.get(0).getTopic()).isEqualTo("checkin-topic");
-    assertThat(rows.get(0).getPayloadJson()).doesNotContain("notificationType", "title", "content");
   }
 
   @Test
@@ -201,11 +186,11 @@ class TransactionalOutboxEventPublisherTest {
 
   @Test
   void rejectsWrongPayloadTypeAndMalformedOrIncompleteEnvelope() throws Exception {
-    assertThatThrownBy(() -> codec.encode(envelope("checkin.completed.v1", intent(9L))))
+    assertThatThrownBy(() -> codec.encode(envelope("activity.published.v1", intent(9L))))
         .isInstanceOf(IllegalArgumentException.class);
     String valid = codec.encode(envelope("registration.submitted.v1", intent(9L)));
     for (String malformed : List.of("{}", "not-json", valid + " {}",
-        valid.replace("registration.submitted.v1", "checkin.completed.v1"))) {
+        valid.replace("registration.submitted.v1", "activity.published.v1"))) {
       assertThatThrownBy(() -> codec.decode(malformed)).isInstanceOf(IllegalArgumentException.class);
     }
     for (String field : List.of("eventId", "eventType", "occurredAt", "organizationId", "aggregateType",

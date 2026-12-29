@@ -3,6 +3,7 @@ package com.volunteerflow.infrastructure.event;
 import static org.assertj.core.api.Assertions.*;
 
 import java.time.Duration;
+import org.apache.kafka.clients.producer.KafkaProducer;
 import org.apache.kafka.clients.producer.ProducerConfig;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
@@ -44,6 +45,21 @@ class KafkaEventConfigurationTest {
       assertThat(context.getBean(ProducerFactory.class).getConfigurationProperties())
           .containsEntry(ProducerConfig.ACKS_CONFIG, "all").containsEntry(ProducerConfig.ENABLE_IDEMPOTENCE_CONFIG, true);
       assertThat(context).hasSingleBean(KafkaAdmin.class);
+      try (KafkaProducer<String, String> producer =
+          new KafkaProducer<>(context.getBean(ProducerFactory.class).getConfigurationProperties())) {
+        assertThat(producer).isNotNull();
+      }
+    });
+  }
+
+  @Test
+  void constructsRealKafkaProducerAtMinimumSendTimeout() {
+    runner.withPropertyValues("volunteerflow.events.send-timeout=1s").run(context -> {
+      assertThat(context).hasNotFailed();
+      try (KafkaProducer<String, String> producer =
+          new KafkaProducer<>(context.getBean(ProducerFactory.class).getConfigurationProperties())) {
+        assertThat(producer).isNotNull();
+      }
     });
   }
 
@@ -102,7 +118,7 @@ class KafkaEventConfigurationTest {
     };
     OutboxRelayService relay = new OutboxRelayService(f.claims(), new OutboxStateService(f.mapper, f.clock, f.properties),
         blockedBroker, new DomainEventCodec(JsonMapper.builder().findAndAddModules().build()),
-        new EventTopicRouter("volunteerflow.activity-events.v1", "volunteerflow.registration-events.v1", "volunteerflow.checkin-events.v1"),
+        new EventTopicRouter("volunteerflow.activity-events.v1", "volunteerflow.registration-events.v1"),
         f.properties, f.clock, new EventPipelineTestMetrics().metrics);
     try {
       runner.withUserConfiguration(SchedulingProbe.class, OutboxRelayJob.class)
@@ -147,7 +163,7 @@ class KafkaEventConfigurationTest {
     };
     capture.start(); logger.addAppender(capture);
     try {
-      runner.withUserConfiguration(RetentionScheduling.class, OutboxRetentionJob.class)
+      runner.withUserConfiguration(RetentionScheduling.class, OutboxRetentionService.class, OutboxRetentionJob.class)
           .withBean(OutboxEventMapper.class, () -> failingMapper).withBean(Clock.class, Clock::systemUTC)
           .run(context -> {
             assertThat(context).hasNotFailed();

@@ -22,7 +22,7 @@ public interface PromotionOfferMapper extends BaseMapper<PromotionOffer> {
   List<Long> selectExpiredIds(
       @Param("now") LocalDateTime now, @Param("batchSize") int batchSize);
 
-  @Select("SELECT CURRENT_TIMESTAMP(6)")
+  @Select("SELECT UTC_TIMESTAMP(6)")
   @Options(useCache = false, flushCache = Options.FlushCachePolicy.TRUE)
   LocalDateTime currentDatabaseTime();
 
@@ -35,7 +35,7 @@ public interface PromotionOfferMapper extends BaseMapper<PromotionOffer> {
   @Select(
       """
       SELECT COUNT(*) FROM promotion_offer
-      WHERE position_id=#{positionId} AND status='PENDING' AND expires_at > CURRENT_TIMESTAMP(6)
+      WHERE position_id=#{positionId} AND status='PENDING' AND expires_at > UTC_TIMESTAMP(6)
       """)
   long countActiveReservations(@Param("positionId") Long positionId);
 
@@ -43,7 +43,7 @@ public interface PromotionOfferMapper extends BaseMapper<PromotionOffer> {
       """
       SELECT * FROM promotion_offer
       WHERE registration_cycle_id=#{cycleId}
-        AND status='PENDING' AND expires_at > CURRENT_TIMESTAMP(6)
+        AND status='PENDING' AND expires_at > UTC_TIMESTAMP(6)
       LIMIT 1
       """)
   PromotionOffer selectPendingByCycle(@Param("cycleId") Long cycleId);
@@ -63,7 +63,7 @@ public interface PromotionOfferMapper extends BaseMapper<PromotionOffer> {
       WHERE registration_cycle_id IN
       <foreach collection="cycleIds" item="cycleId"
                open="(" separator="," close=")">#{cycleId}</foreach>
-        AND status='PENDING' AND expires_at > CURRENT_TIMESTAMP(6)
+        AND status='PENDING' AND expires_at > UTC_TIMESTAMP(6)
       ORDER BY registration_cycle_id
       </script>
       """)

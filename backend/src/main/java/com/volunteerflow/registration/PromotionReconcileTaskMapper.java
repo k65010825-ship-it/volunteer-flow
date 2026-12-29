@@ -16,7 +16,7 @@ public interface PromotionReconcileTaskMapper extends BaseMapper<PromotionReconc
   @Select("SELECT COUNT(*) FROM promotion_reconcile_task WHERE status IN ('PENDING','RETRY','PROCESSING')")
   long countPending();
 
-  @Select("SELECT CURRENT_TIMESTAMP(6)")
+  @Select("SELECT UTC_TIMESTAMP(6)")
   @Options(useCache = false, flushCache = Options.FlushCachePolicy.TRUE)
   LocalDateTime currentDatabaseTime();
 

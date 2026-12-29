@@ -40,6 +40,29 @@ class Stage5PersistenceContractTest {
   }
 
   @Test
+  void outboxBatchPublishUpdateRequiresLeaseOwnerAndGuardsEmptyList() {
+    Map<String, Object> params = parameters();
+    params.put(
+        "receipts",
+        List.of(
+            new OutboxEventMapper.PublishedReceipt(1L, 0, 10L),
+            new OutboxEventMapper.PublishedReceipt(2L, 1, 20L)));
+    BoundSql batch = bound(OUTBOX, "markPublishedBatch", params);
+    assertThat(sql(batch))
+        .contains(
+            "status='PUBLISHED'",
+            "CASE id WHEN ? THEN ? WHEN ? THEN ? END",
+            "WHERE status='PROCESSING' AND locked_by=?",
+            "id IN ( ? , ? )");
+
+    Map<String, Object> empty = parameters();
+    empty.put("receipts", List.of());
+    assertThat(sql(bound(OUTBOX, "markPublishedBatch", empty))).contains("AND 1=0");
+    empty.put("receipts", null);
+    assertThat(sql(bound(OUTBOX, "markPublishedBatch", empty))).contains("AND 1=0");
+  }
+
+  @Test
   void consumedEventInsertIsIdempotent() {
     BoundSql statement = bound(CONSUMED, "insertIfAbsent", parameters());
     assertThat(sql(statement)).isEqualTo("INSERT IGNORE INTO consumed_event "

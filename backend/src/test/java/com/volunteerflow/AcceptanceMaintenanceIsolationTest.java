@@ -3,8 +3,10 @@ package com.volunteerflow;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 
+import com.volunteerflow.activity.ActivityFinalizationJob;
+import com.volunteerflow.activity.ActivityFinalizationProperties;
+import com.volunteerflow.activity.ActivityFinalizationService;
 import com.volunteerflow.activity.ActivityMapper;
-import com.volunteerflow.checkin.*;
 import com.volunteerflow.infrastructure.event.*;
 import com.volunteerflow.registration.*;
 import java.time.Clock;
@@ -64,6 +66,7 @@ class AcceptanceMaintenanceIsolationTest {
     PromotionExpiryJob.class,
     PromotionReconciliationJob.class,
     OutboxRelayJob.class,
+    OutboxRetentionService.class,
     OutboxRetentionJob.class
   })
   static class Jobs {
