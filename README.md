@@ -1,12 +1,12 @@
 # VolunteerFlow
 
-简介：这是一个面向多组织的活动报名、候补、通知与签到协同平台。
+简介：这是一个面向多组织的活动报名、候补与通知协同平台。
 
 ## 为什么做这个项目
 
-它解决了活动消息、候补名单和签到记录分散的问题，特别是有人临时退出后，负责人需要私聊找替补，顺序和结果不透明。
+它解决了活动消息和候补名单分散的问题，特别是有人临时退出后，负责人需要私聊找替补，顺序和结果不透明。
 
-系统以组织为权限边界，一个活动可以配置多个岗位，每个岗位有独立名额和报名方式。成员登录并加入组织后，可以选择岗位报名：先到先得岗位有空位就录取，满员就排队；人工审核岗位则先等待负责人审核。正式成员退出后，系统向候补者发放限时邀请，邀请有效期间保留名额，接受后才成为正式成员。之后通过站内通知同步结果，通过签到记录完成活动闭环。
+系统以组织为权限边界，一个活动可以配置多个岗位，每个岗位有独立名额和报名方式。成员登录并加入组织后，可以选择岗位报名：先到先得岗位有空位就录取，满员就排队；人工审核岗位则先等待负责人审核。正式成员退出后，系统向候补者发放限时邀请，邀请有效期间保留名额，接受后才成为正式成员，并通过站内通知同步结果，活动到期后自动终态归档。
 
 ## 核心业务流程 + 状态机
 
@@ -30,7 +30,7 @@ flowchart TD
     I -->|管理员选择| L
     L -->|接受| E
     L -->|拒绝或超时| M[释放保留名额并继续处理]
-    E --> N[现场签到与考勤归档]
+    E --> N[活动结束与状态归档]
 ```
 
 每个活动可以包含多个志愿岗位，每个岗位独立设置人数、报名模式、问题和候补规则。
@@ -57,7 +57,6 @@ flowchart TD
 - 查看自己的候补名次和邀请倒计时。
 - 接受或拒绝限时递补邀请。
 - 主动取消报名并查看站内通知。
-- 使用签到码完成活动签到。
 
 ### 管理端
 
@@ -66,13 +65,13 @@ flowchart TD
 - 为活动配置多个岗位及独立招募规则。
 - 审核报名申请并管理无序候选池。
 - 查看先到先得岗位的有序候补队列。
-- 处理限时递补、签到场次和人工补签。
+- 处理限时递补与候选池名额流转。
 - 查看关键操作审计日志。
 
 ### 暂时不包含
 
 - 支付、收费和退款。
-- 地理围栏签到。
+- 现场签到与考勤功能（已通过 `V12__remove_checkin_feature.sql` 移除）。
 - 自动信用分、封禁或缺席处罚。
 - 微服务拆分。
 - 聊天室和 AI 功能。
@@ -118,7 +117,7 @@ MySQL 是业务的事实来源，通过事务、行锁、唯一约束和状态�
 - 邀请不能重复接受或过期后接受。
 - 客户端重试不会生成重复有效记录。
 
-Redis 用于缓存、限流、动态签到码和并发辅助，不作为最终正确性的唯一保证。
+Redis 用于活动详情/表单缓存、两级令牌桶限流与并发辅助，不作为最终正确性的唯一保证。
 
 Kafka 不进入报名主事务，只通过 Transactional Outbox 承载异步通知。(解耦)
 
@@ -139,7 +138,7 @@ flowchart TB
     Vite -->|开发环境 /api| API
     Nginx -->|部署环境 /api| API
     API --> DB
-    API -.缓存、限流、动态签到码.-> Redis
+    API -.缓存与两级限流.-> Redis
     API -.Outbox 事件.-> Kafka
 ```
 
@@ -161,7 +160,6 @@ backend
 ├─ rbac
 ├─ activity
 ├─ registration
-├─ checkin
 ├─ notification
 ├─ audit
 └─ infrastructure
@@ -183,7 +181,8 @@ VolunteerFlow/
 │  └─ specs/         # 正式设计规格
 ├─ frontend/         # Vue 前端，使用 VS Code 开发
 ├─ loadtest/
-│  └─ stage4d/       # k6 压测场景与公共脚本
+│  ├─ real-benchmark/ # 隔离真实 MySQL + Redis 对比压测脚本
+│  └─ stage4d/        # k6 压测场景与公共脚本
 ├─ .dockerignore
 ├─ .gitattributes
 ├─ .gitignore
@@ -201,10 +200,10 @@ VolunteerFlow/
 | 阶段 0 | 前后端工程、完整数据库迁移、MySQL Compose、统一错误与健康检查 |
 | 阶段 1 | 认证、组织、邀请码、自定义 RBAC、活动与岗位 |
 | 阶段 2 | 两层报名表、两种报名模式、候补/候选池、递补和审计 |
-| 阶段 3 | 站内通知、签到、Nginx 和首次部署 |
-| 阶段 4 | Redis、动态签到码、限流、缓存和并发压测 |
+| 阶段 3 | 站内通知、Nginx 和首次部署 |
+| 阶段 4 | Redis 缓存、两级限流与真实 MySQL/Redis 并发压测 |
 | 阶段 5 | Kafka、Outbox、幂等消费和补偿任务 |
-| 阶段 6 | 自动化测试、监控、备份恢复和真实试用 |
+| 阶段 6 | 自动化测试、监控、备份恢复与工程加固 |
 
 ## 本地运行
 
@@ -223,9 +222,10 @@ VolunteerFlow/
 
 ## 文档
 
+- [真实 MySQL + Redis 对比压测报告（隔离库实测，Before vs After）](docs/reports/2026-12-28-real-mysql-redis-benchmark.md)
 - [阶段 5 Kafka / Outbox 操作手册（静态工具链，真实迁移/故障恢复尚未验收）](docs/operations/stage-5-kafka-outbox.md)
 - [阶段 3 演示部署操作手册](docs/operations/stage-3-demo-deployment.md)
-- [阶段 4B–4C Redis 动态签到与限流操作手册](docs/operations/stage-4-redis.md)
+- [阶段 4B–4C Redis 缓存与限流操作手册](docs/operations/stage-4-redis.md)
 - [阶段 4D 真实部署与压测操作手册](docs/operations/stage-4d-live-load-test.md)
 - [阶段 4D 真实部署与压测报告](docs/reports/2026-10-17-stage-4d-live-load-test.md)
 - [阶段 4D 实测报告模板](docs/reports/stage-4d-report-template.md)
@@ -258,3 +258,14 @@ VolunteerFlow/
 | `GET /api/v1/activities/{id}/draft` | 专用草稿详情，不要求额外授予公开活动读取权限 |
 | `PUT /api/v1/positions/{id}/draft` | 替换草稿岗位配置，显式保存可选空值 |
 | `DELETE /api/v1/positions/{id}/draft` | 逻辑删除草稿岗位 |
+
+## 工程加固与真实 MySQL + Redis 实测亮点
+
+详见[真实 MySQL + Redis 对比压测报告](docs/reports/2026-12-28-real-mysql-redis-benchmark.md)（隔离库 `volunteer_flow_bench_before/after` + Redis `DB 3/4`，原库 `volunteer_flow` 快照零改动；Kafka `9092` 未启动，本次直接实测 MySQL 8 批处理与 UTC 时区）：
+
+- **多岗位并发报名（4 岗×20 名额×5 题，200 并发）**：`FOR SHARE` 活动共享锁 + 事务外 Redis 表单校验（`RegistrationSubmissionExecutor` 缩短持锁临界区）+ 答案 `insertBatch`，总耗时 `13,888 ms → 5,069 ms`（**`-63.5%`**），吞吐 **`14.42 → 39.45 TPS`（`2.74×`）**，`Com_insert` **`-44.4%`**，全程零超卖、候补序号严格连续。
+- **单热门岗位强竞争（1 岗×20 名额，100 并发）**：总耗时 `8,219 ms → 4,942 ms`（**`-39.9%`**），吞吐 **`12.19 → 20.30 TPS`（`1.67×`）**。
+- **热点缓存击穿与穿透（Prometheus 实测）**：Singleflight（带 3s 超时降级）+ 空值占位，100 并发冷击穿活动回源压至 **`1` 次**（**`-99%`**，TPS `1.93×`）；200 次不存在 ID 请求回源压至 **`1` 次**（**`-99.5%`**，P50 **`-51.0%`**）。
+- **两级令牌桶限流与安全加固**：Redis+Lua 跨窗口突发 `10 → 6`（**`-40%`**）；新增注册接口限流（15 次连续请求放行 5 / 拒绝 10×429）；登录 IP 超限短路不污染受害者账号桶（键数保持 `5 → 5`）；Actuator 收敛为仅 `PLATFORM_ADMIN` 可访问 `metrics`/`prometheus`（普通用户 `403`）。
+- **Outbox 真实 MySQL 批处理与 UTC 对齐**：500 条事件多行 `insertBatch` **`1,079 ms → 331 ms`（`3.26×`）**；100 条 `CASE WHEN` 状态回写 **`267 ms → 105 ms`（`2.54×`，中位数 `2.88×`）**；全库统一 `connectionTimeZone=UTC` 与 `UTC_TIMESTAMP(6)`，并修复 `KafkaProducer` 超时约束与按 `messageKey` 分波保序投递。
+

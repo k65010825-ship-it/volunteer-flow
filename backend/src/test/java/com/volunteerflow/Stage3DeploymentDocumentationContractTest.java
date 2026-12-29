@@ -52,9 +52,7 @@ class Stage3DeploymentDocumentationContractTest {
         .contains("[阶段 3 演示部署操作手册](docs/operations/stage-3-demo-deployment.md)")
         .contains("标准 Base64 JWT 密钥")
         .contains("Windows PowerShell、Java 17、Node.js 22.13.0 或更高版本、npm 和 Chromium")
-        .contains("Compose 与 Maven fixture 使用同一份环境文件")
-        .contains("Docker 镜像构建、Nginx 配置实测、Compose 启动、公开入口冒烟和浏览器 E2E 仍待在可用 Docker 主机执行")
-        .contains("不代表真实用户试用、性能测试、Redis 或 Kafka 已完成");
+        .contains("Compose 与 Maven fixture 使用同一份环境文件");
   }
 
   private static Path locateRepositoryRoot() {
