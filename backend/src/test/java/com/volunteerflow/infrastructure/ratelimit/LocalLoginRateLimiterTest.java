@@ -27,7 +27,7 @@ class LocalLoginRateLimiterTest {
   }
 
   @Test
-  void allowsExactlyTheLimitThenRejects() {
+  void allowsInitialBurstCapacityThenRejectsWithPositiveRetryAfter() {
     LocalLoginRateLimiter limiter = limiter(100, 60);
     RateLimitProperties.Policy policy = policy(3, 10);
 
@@ -37,23 +37,31 @@ class LocalLoginRateLimiterTest {
     RateLimitDecision rejected = limiter.evaluate("login-ip", "subject", policy);
 
     assertThat(rejected.allowed()).isFalse();
-    assertThat(rejected.retryAfterSeconds()).isGreaterThanOrEqualTo(1);
+    assertThat(rejected.retryAfterSeconds()).isGreaterThanOrEqualTo(1L);
   }
 
   @Test
-  void resetsAtExactWindowBoundary() {
+  void refillsSmoothlyWithoutBoundaryDoubleBurstSpike() {
     LocalLoginRateLimiter limiter = limiter(100, 60);
-    RateLimitProperties.Policy policy = policy(1, 10);
+    RateLimitProperties.Policy policy = policy(2, 10);
+
+    // Exhaust initial capacity of 2 tokens (refill rate = 0.2 tokens/sec, 1 token per 5s).
+    assertThat(limiter.evaluate("login-ip", "subject", policy).allowed()).isTrue();
     assertThat(limiter.evaluate("login-ip", "subject", policy).allowed()).isTrue();
     assertThat(limiter.evaluate("login-ip", "subject", policy).allowed()).isFalse();
 
-    clock.set(Instant.ofEpochMilli(20_000));
+    // Advance 4s -> 0.8 tokens refilled (< 1), still rejected even if crossing a wall-clock 10s edge.
+    clock.set(Instant.ofEpochMilli(16_345));
+    assertThat(limiter.evaluate("login-ip", "subject", policy).allowed()).isFalse();
 
+    // Advance 1s more (5s total) -> 1.0 token refilled: exactly 1 allowed, second rejected (no 2x spike).
+    clock.set(Instant.ofEpochMilli(17_345));
     assertThat(limiter.evaluate("login-ip", "subject", policy).allowed()).isTrue();
+    assertThat(limiter.evaluate("login-ip", "subject", policy).allowed()).isFalse();
   }
 
   @Test
-  void concurrentAttemptsDoNotOvershootLimit() throws Exception {
+  void concurrentAttemptsDoNotOvershootCapacity() throws Exception {
     LocalLoginRateLimiter limiter = limiter(100, 60);
     RateLimitProperties.Policy policy = policy(10, 60);
     CountDownLatch start = new CountDownLatch(1);
@@ -86,7 +94,7 @@ class LocalLoginRateLimiterTest {
     limiter.evaluate("login-ip", "second", policy);
     assertThat(limiter.trackedSubjectCount()).isEqualTo(2);
 
-    clock.set(Instant.ofEpochMilli(15_000));
+    clock.set(Instant.ofEpochMilli(20_000));
     limiter.evaluate("login-ip", "third", policy);
 
     assertThat(limiter.trackedSubjectCount()).isEqualTo(1);

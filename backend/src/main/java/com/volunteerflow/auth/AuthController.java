@@ -44,7 +44,9 @@ public class AuthController {
   @PostMapping("/register")
   public ResponseEntity<ApiResponse<AccessTokenResponse>> register(
       @Valid @RequestBody RegisterRequest request,
-      @RequestHeader(value = "User-Agent", required = false) String deviceName) {
+      @RequestHeader(value = "User-Agent", required = false) String deviceName,
+      HttpServletRequest servletRequest) {
+    rateLimits.checkRegister(servletRequest.getRemoteAddr());
     requireNewPasswordByteLimit(request.password());
     return response(authService.register(request, deviceName), HttpStatus.CREATED);
   }

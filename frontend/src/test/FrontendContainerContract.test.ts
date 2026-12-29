@@ -29,27 +29,33 @@ describe("frontend container contract", () => {
     expect(dockerfile).toContain("EXPOSE 80");
   });
 
-  it("keeps SPA routing and proxies API paths without stripping their prefixes", () => {
+  it("keeps SPA routing and proxies API and health paths without stripping their prefixes", () => {
     const nginx = readRepositoryFile("deploy/nginx/nginx.conf");
 
     expect(nginx).toContain("try_files $uri $uri/ /index.html;");
     expect(nginx).toMatch(
-      /location \/api\/\s*\{[\s\S]*?proxy_pass http:\/\/backend:8080;/,
+      /upstream volunteerflow_backend\s*\{[\s\S]*?server backend:8080;[\s\S]*?keepalive \d+;/,
     );
     expect(nginx).toMatch(
-      /location \/actuator\/\s*\{[\s\S]*?proxy_pass http:\/\/backend:8080;/,
+      /location \/api\/\s*\{[\s\S]*?proxy_pass http:\/\/volunteerflow_backend;/,
     );
-    expect(nginx).not.toContain("proxy_pass http://backend:8080/");
+    expect(nginx).toMatch(
+      /location = \/actuator\/health\s*\{[\s\S]*?proxy_pass http:\/\/volunteerflow_backend;/,
+    );
+    expect(nginx).toMatch(
+      /location \^~ \/actuator\/health\/\s*\{[\s\S]*?proxy_pass http:\/\/volunteerflow_backend;/,
+    );
+    expect(nginx).not.toContain("proxy_pass http://volunteerflow_backend/");
   });
 
-  it("keeps exact API and actuator roots out of the SPA fallback", () => {
+  it("keeps exact API root proxied and blocks non-health actuator paths from the SPA fallback", () => {
     const nginx = readRepositoryFile("deploy/nginx/nginx.conf");
 
     expect(nginx).toMatch(
-      /location = \/api\s*\{[\s\S]*?proxy_pass http:\/\/backend:8080;/,
+      /location = \/api\s*\{[\s\S]*?proxy_pass http:\/\/volunteerflow_backend;/,
     );
     expect(nginx).toMatch(
-      /location = \/actuator\s*\{[\s\S]*?proxy_pass http:\/\/backend:8080;/,
+      /location \/actuator\s*\{[\s\S]*?return 404;/,
     );
   });
 

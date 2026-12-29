@@ -11,7 +11,7 @@ class RateLimitPropertiesTest {
   private static final String STRONG_SECRET = "0123456789abcdef0123456789abcdef";
 
   @Test
-  void acceptsDocumentedPolicies() {
+  void acceptsDocumentedPoliciesAndTokenBucketCalculations() {
     RateLimitProperties properties = documentedProperties(true, STRONG_SECRET, 10_000);
 
     assertThat(properties.enabled()).isTrue();
@@ -21,19 +21,28 @@ class RateLimitPropertiesTest {
         .isEqualTo(new RateLimitProperties.Policy(5, Duration.ofMinutes(5)));
     assertThat(properties.registration())
         .isEqualTo(new RateLimitProperties.Policy(3, Duration.ofSeconds(10)));
+    assertThat(properties.registrationActivity())
+        .isEqualTo(new RateLimitProperties.Policy(200, Duration.ofSeconds(1), 200));
+    assertThat(properties.register())
+        .isEqualTo(new RateLimitProperties.Policy(5, Duration.ofMinutes(5)));
     assertThat(properties.promotionResponse())
         .isEqualTo(new RateLimitProperties.Policy(5, Duration.ofMinutes(1)));
-    assertThat(properties.staticCheckin())
-        .isEqualTo(new RateLimitProperties.Policy(5, Duration.ofMinutes(1)));
-    assertThat(properties.dynamicCheckin())
-        .isEqualTo(new RateLimitProperties.Policy(10, Duration.ofMinutes(1)));
+
+    RateLimitProperties.Policy customBurst =
+        new RateLimitProperties.Policy(10, Duration.ofSeconds(10), 25);
+    assertThat(customBurst.effectiveCapacity()).isEqualTo(25);
+    assertThat(customBurst.refillRatePerMillis()).isEqualTo(0.001d);
+    assertThat(customBurst.idleTtlMillis()).isEqualTo(51_000L);
   }
 
   @Test
-  void rejectsNonPositiveLimit() {
+  void rejectsNonPositiveLimitOrBurstCapacity() {
     assertThatThrownBy(() -> new RateLimitProperties.Policy(0, Duration.ofSeconds(10)))
         .isInstanceOf(IllegalArgumentException.class)
         .hasMessageContaining("limit");
+    assertThatThrownBy(() -> new RateLimitProperties.Policy(5, Duration.ofSeconds(10), 0))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("burstCapacity");
   }
 
   @Test
@@ -73,10 +82,10 @@ class RateLimitPropertiesTest {
         new RateLimitProperties.LoginPolicies(
             new RateLimitProperties.Policy(20, Duration.ofMinutes(1)),
             new RateLimitProperties.Policy(5, Duration.ofMinutes(5))),
+        new RateLimitProperties.Policy(5, Duration.ofMinutes(5)),
         new RateLimitProperties.Policy(3, Duration.ofSeconds(10)),
+        new RateLimitProperties.Policy(200, Duration.ofSeconds(1), 200),
         new RateLimitProperties.Policy(5, Duration.ofMinutes(1)),
-        new RateLimitProperties.Policy(5, Duration.ofMinutes(1)),
-        new RateLimitProperties.Policy(10, Duration.ofMinutes(1)),
         new RateLimitProperties.LocalLogin(maxEntries, Duration.ofMinutes(1)));
   }
 }

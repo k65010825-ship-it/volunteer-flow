@@ -34,23 +34,21 @@ class Stage4dDeploymentContractTest {
           "REDIS_DATABASE",
           "REDIS_CONNECT_TIMEOUT",
           "REDIS_COMMAND_TIMEOUT",
-          "DYNAMIC_CHECKIN_WINDOW",
-          "DYNAMIC_CHECKIN_TTL",
-          "DYNAMIC_CHECKIN_TOKEN_BYTES",
           "RATE_LIMIT_ENABLED",
           "RATE_LIMIT_KEY_SECRET",
+          "RATE_LIMIT_REGISTER_IP_LIMIT",
+          "RATE_LIMIT_REGISTER_IP_WINDOW",
           "RATE_LIMIT_LOGIN_IP_LIMIT",
           "RATE_LIMIT_LOGIN_IP_WINDOW",
           "RATE_LIMIT_LOGIN_USERNAME_LIMIT",
           "RATE_LIMIT_LOGIN_USERNAME_WINDOW",
           "RATE_LIMIT_REGISTRATION_LIMIT",
           "RATE_LIMIT_REGISTRATION_WINDOW",
+          "RATE_LIMIT_REGISTRATION_ACTIVITY_LIMIT",
+          "RATE_LIMIT_REGISTRATION_ACTIVITY_WINDOW",
+          "RATE_LIMIT_REGISTRATION_ACTIVITY_BURST",
           "RATE_LIMIT_PROMOTION_LIMIT",
           "RATE_LIMIT_PROMOTION_WINDOW",
-          "RATE_LIMIT_STATIC_CHECKIN_LIMIT",
-          "RATE_LIMIT_STATIC_CHECKIN_WINDOW",
-          "RATE_LIMIT_DYNAMIC_CHECKIN_LIMIT",
-          "RATE_LIMIT_DYNAMIC_CHECKIN_WINDOW",
           "RATE_LIMIT_LOCAL_LOGIN_MAX_ENTRIES",
           "RATE_LIMIT_LOCAL_LOGIN_CLEANUP_INTERVAL",
           "BOOTSTRAP_ADMIN_USERNAME",
@@ -123,7 +121,10 @@ class Stage4dDeploymentContractTest {
         .contains("$request_time")
         .contains("$upstream_response_time")
         .contains("location /api/")
-        .contains("location /actuator/")
+        .contains("location = /actuator/health")
+        .contains("location ^~ /actuator/health/")
+        .contains("location /actuator")
+        .contains("return 404;")
         .contains("try_files $uri $uri/ /index.html")
         .doesNotContain("$http_authorization")
         .doesNotContain("$http_cookie")
@@ -146,7 +147,7 @@ class Stage4dDeploymentContractTest {
         .contains("RATE_LIMIT_KEY_SECRET=replace-with-rate-limit-secret")
         .doesNotContain("192.168.");
     assertThat(gitignore)
-        .contains("output/stage4d/")
+        .contains("/output/")
         .contains("deploy/stage4d/.env")
         .contains("tokens-*.json")
         .contains("k6-raw-*.json")

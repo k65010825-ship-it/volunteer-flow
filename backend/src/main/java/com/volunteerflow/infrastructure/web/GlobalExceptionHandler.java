@@ -48,8 +48,8 @@ public class GlobalExceptionHandler {
       DuplicateKeyException exception, HttpServletRequest request) {
     return problem(
         HttpStatus.CONFLICT,
-        "REGISTRATION_CONFLICT",
-        "Registration changed concurrently; refresh and retry",
+        "RESOURCE_CONFLICT",
+        "Resource already exists or changed concurrently; refresh and retry",
         request);
   }
 

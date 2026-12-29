@@ -1,7 +1,6 @@
 package com.volunteerflow.infrastructure.ratelimit;
 
 import com.volunteerflow.infrastructure.redis.RedisKeyFactory;
-import java.time.Clock;
 import java.util.List;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.dao.DataAccessException;
@@ -9,18 +8,17 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.scripting.support.ResourceScriptSource;
 
-public final class RedisFixedWindowRateLimiter implements RateLimitStore {
+/** Atomic Redis Hash + Lua token bucket rate limiter backed by Redis server TIME. */
+public final class RedisTokenBucketRateLimiter implements RateLimitStore {
 
   private static final DefaultRedisScript<List> SCRIPT = script();
 
   private final StringRedisTemplate redis;
   private final RedisKeyFactory keys;
-  private final Clock clock;
 
-  public RedisFixedWindowRateLimiter(StringRedisTemplate redis, RedisKeyFactory keys, Clock clock) {
+  public RedisTokenBucketRateLimiter(StringRedisTemplate redis, RedisKeyFactory keys) {
     this.redis = redis;
     this.keys = keys;
-    this.clock = clock;
   }
 
   @Override
@@ -28,25 +26,31 @@ public final class RedisFixedWindowRateLimiter implements RateLimitStore {
       String action, String subjectHash, RateLimitProperties.Policy policy) {
     requireText(action, "action");
     requireText(subjectHash, "subjectHash");
-    long now = clock.millis();
-    long windowMillis = policy.window().toMillis();
-    long windowStart = Math.floorDiv(now, windowMillis) * windowMillis;
-    long ttlMillis = windowStart + windowMillis - now + 1_000L;
-    String key = keys.key("rate-limit", action + ":" + subjectHash + ":" + windowStart);
+    String key = keys.key("rate-limit-tb", action + ":" + subjectHash);
 
     try {
-      List<?> reply = redis.execute(SCRIPT, List.of(key), Long.toString(ttlMillis));
-      if (reply == null || reply.size() != 2) {
+      List<?> reply =
+          redis.execute(
+              SCRIPT,
+              List.of(key),
+              Integer.toString(policy.effectiveCapacity()),
+              Double.toString(policy.refillRatePerMillis()),
+              "1",
+              Long.toString(policy.idleTtlMillis()));
+      if (reply == null || reply.size() != 3) {
         throw new RateLimitStoreUnavailableException();
       }
-      long count = number(reply.get(0));
-      long remainingMillis = number(reply.get(1));
-      if (count <= 0 || remainingMillis <= 0) {
+      long allowedFlag = number(reply.get(0));
+      long retryAfterMillis = number(reply.get(1));
+      number(reply.get(2));
+      if ((allowedFlag != 0L && allowedFlag != 1L) || retryAfterMillis < 0L) {
         throw new RateLimitStoreUnavailableException();
       }
-      long retryAfterSeconds =
-          Math.max(1L, remainingMillis / 1_000L + (remainingMillis % 1_000L == 0 ? 0 : 1));
-      return new RateLimitDecision(count <= policy.limit(), retryAfterSeconds);
+      if (allowedFlag == 1L) {
+        return new RateLimitDecision(true, 0L);
+      }
+      long retryAfterSeconds = Math.max(1L, (retryAfterMillis + 999L) / 1_000L);
+      return new RateLimitDecision(false, retryAfterSeconds);
     } catch (DataAccessException exception) {
       throw new RateLimitStoreUnavailableException(exception);
     }
@@ -62,7 +66,7 @@ public final class RedisFixedWindowRateLimiter implements RateLimitStore {
   private static DefaultRedisScript<List> script() {
     DefaultRedisScript<List> script = new DefaultRedisScript<>();
     script.setScriptSource(
-        new ResourceScriptSource(new ClassPathResource("redis/rate-limit-fixed-window.lua")));
+        new ResourceScriptSource(new ClassPathResource("redis/rate-limit-token-bucket.lua")));
     script.setResultType(List.class);
     return script;
   }

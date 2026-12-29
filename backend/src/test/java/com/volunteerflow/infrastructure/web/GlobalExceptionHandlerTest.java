@@ -80,7 +80,7 @@ class GlobalExceptionHandlerTest {
   void duplicateKeyReturnsSafeConflict() throws Exception {
     mvc.perform(post("/probe/duplicate").requestAttr("requestId", "duplicate-request"))
         .andExpect(status().isConflict())
-        .andExpect(jsonPath("$.code").value("REGISTRATION_CONFLICT"))
+        .andExpect(jsonPath("$.code").value("RESOURCE_CONFLICT"))
         .andExpect(jsonPath("$.requestId").value("duplicate-request"))
         .andExpect(content().string(not(containsString("secret"))));
   }

@@ -6,17 +6,17 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
- * Bounded, process-local fallback used only when Redis is unavailable during login.
+ * Bounded, process-local token-bucket fallback used only when Redis is unavailable during login.
  *
- * <p>All mutations share one monitor so a burst cannot increment the same subject past its limit
- * unnoticed. Entries retain insertion order to make capacity eviction deterministic.
+ * <p>All mutations share one monitor so a burst cannot consume past capacity. Entries retain
+ * insertion order to make capacity eviction deterministic.
  */
 public final class LocalLoginRateLimiter {
 
   private final Clock clock;
   private final int maxEntries;
   private final long cleanupIntervalMillis;
-  private final Map<String, WindowCounter> counters = new LinkedHashMap<>();
+  private final Map<String, TokenBucket> buckets = new LinkedHashMap<>();
   private long nextCleanupMillis;
 
   public LocalLoginRateLimiter(Clock clock, RateLimitProperties.LocalLogin settings) {
@@ -33,34 +33,41 @@ public final class LocalLoginRateLimiter {
     long now = clock.millis();
     cleanupIfDue(now);
 
-    long windowMillis = policy.window().toMillis();
-    long windowStart = Math.floorDiv(now, windowMillis) * windowMillis;
-    long expiresAt = safeAdd(windowStart, windowMillis);
+    int capacity = policy.effectiveCapacity();
+    double refillRatePerMillis = policy.refillRatePerMillis();
+    long expiresAt = safeAdd(now, policy.idleTtlMillis());
     String key = action + '\0' + subjectHash;
-    WindowCounter counter = counters.get(key);
+    TokenBucket existing = buckets.get(key);
 
-    if (counter == null || counter.windowStartMillis() != windowStart) {
-      if (counter != null) {
-        counters.remove(key);
+    double tokens;
+    if (existing == null || existing.expiresAtMillis() <= now) {
+      if (existing != null) {
+        buckets.remove(key);
       }
       makeRoom(now);
-      counter = new WindowCounter(windowStart, expiresAt, 1);
-      counters.put(key, counter);
+      tokens = capacity;
     } else {
-      counter = new WindowCounter(windowStart, expiresAt, counter.count() + 1);
-      counters.put(key, counter);
+      long elapsedMillis = Math.max(0L, now - existing.lastRefillMillis());
+      tokens = Math.min(capacity, existing.tokens() + elapsedMillis * refillRatePerMillis);
     }
 
-    long remainingMillis = Math.max(1L, expiresAt - now);
-    long retryAfterSeconds =
-        Math.max(
-            1L,
-            remainingMillis / 1_000L + (remainingMillis % 1_000L == 0 ? 0 : 1));
-    return new RateLimitDecision(counter.count() <= policy.limit(), retryAfterSeconds);
+    if (tokens >= 1.0d) {
+      buckets.put(key, new TokenBucket(tokens - 1.0d, now, expiresAt));
+      return new RateLimitDecision(true, 0L);
+    }
+
+    double deficit = 1.0d - tokens;
+    long retryAfterMillis = Math.max(1L, (long) Math.ceil(deficit / refillRatePerMillis));
+    long retryAfterSeconds = Math.max(1L, (retryAfterMillis + 999L) / 1_000L);
+    // Do not extend expiry on rejected requests so floods cannot pin exhausted buckets in memory.
+    long updatedExpiresAt =
+        existing != null && existing.expiresAtMillis() > now ? existing.expiresAtMillis() : expiresAt;
+    buckets.put(key, new TokenBucket(tokens, now, updatedExpiresAt));
+    return new RateLimitDecision(false, retryAfterSeconds);
   }
 
   synchronized int trackedSubjectCount() {
-    return counters.size();
+    return buckets.size();
   }
 
   private void cleanupIfDue(long now) {
@@ -72,12 +79,12 @@ public final class LocalLoginRateLimiter {
   }
 
   private void makeRoom(long now) {
-    if (counters.size() < maxEntries) {
+    if (buckets.size() < maxEntries) {
       return;
     }
     removeExpired(now);
-    if (counters.size() >= maxEntries) {
-      Iterator<String> oldest = counters.keySet().iterator();
+    if (buckets.size() >= maxEntries) {
+      Iterator<String> oldest = buckets.keySet().iterator();
       if (oldest.hasNext()) {
         oldest.next();
         oldest.remove();
@@ -86,7 +93,7 @@ public final class LocalLoginRateLimiter {
   }
 
   private void removeExpired(long now) {
-    counters.values().removeIf(counter -> counter.expiresAtMillis() <= now);
+    buckets.values().removeIf(bucket -> bucket.expiresAtMillis() <= now);
   }
 
   private static long safeAdd(long left, long right) {
@@ -103,5 +110,5 @@ public final class LocalLoginRateLimiter {
     }
   }
 
-  private record WindowCounter(long windowStartMillis, long expiresAtMillis, int count) {}
+  private record TokenBucket(double tokens, long lastRefillMillis, long expiresAtMillis) {}
 }

@@ -6,6 +6,7 @@ import com.volunteerflow.infrastructure.web.BusinessException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.sql.SQLException;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDateTime;
@@ -13,6 +14,7 @@ import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
 import java.util.HexFormat;
 import org.springframework.context.annotation.Profile;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -73,8 +75,36 @@ public class AuthService {
     user.setStatus("ACTIVE");
     user.setPlatformRole("USER");
     user.setVersion(0);
-    userMapper.insert(user);
+    try {
+      userMapper.insert(user);
+    } catch (DuplicateKeyException exception) {
+      if (hasUniqueKeyViolation(exception, "uk_app_user_username")) {
+        throw new BusinessException(
+            HttpStatus.CONFLICT, "USERNAME_ALREADY_EXISTS", "Username is already registered");
+      }
+      if (hasUniqueKeyViolation(exception, "uk_app_user_student_number")) {
+        throw new BusinessException(
+            HttpStatus.CONFLICT,
+            "STUDENT_NUMBER_ALREADY_EXISTS",
+            "Student number is already registered");
+      }
+      throw exception;
+    }
     return createTokens(user, deviceName);
+  }
+
+  private static boolean hasUniqueKeyViolation(DuplicateKeyException exception, String keyName) {
+    for (Throwable cause = exception; cause != null; cause = cause.getCause()) {
+      if (cause instanceof SQLException sql
+          && sql.getErrorCode() == 1062
+          && "23000".equals(sql.getSQLState())) {
+        String message = sql.getMessage();
+        return message != null
+            && (message.contains("for key '" + keyName + "'")
+                || message.contains("for key 'app_user." + keyName + "'"));
+      }
+    }
+    return false;
   }
 
   @Transactional
