@@ -39,6 +39,11 @@ final class RegistrationTransactionFixture {
     when(registrations.insert(any(Registration.class))).thenAnswer(call -> stage(call.getArgument(0)));
     when(cycles.insert(any(RegistrationCycle.class))).thenAnswer(call -> stage(call.getArgument(0)));
     when(answers.insert(any(RegistrationAnswer.class))).thenAnswer(call -> stage(call.getArgument(0)));
+    when(answers.insertBatch(anyList())).thenAnswer(call -> {
+      List<?> batch = call.getArgument(0);
+      batch.forEach(this::stage);
+      return batch.size();
+    });
     when(audits.insert(any(AuditLog.class))).thenAnswer(call -> stage(call.getArgument(0)));
     when(outbox.insert(any(OutboxEvent.class))).thenAnswer(call -> {
       assertThat(staged).anyMatch(Registration.class::isInstance)
@@ -49,10 +54,13 @@ final class RegistrationTransactionFixture {
     when(unavailableKafka.publish(any(), any(), any())).thenReturn(
         CompletableFuture.failedFuture(new IllegalStateException("Kafka unavailable")));
     DomainEventPublisher publisher = proxy(new TransactionalOutboxEventPublisher(outbox, codec,
-        new EventTopicRouter("activity-topic", "registration-topic", "checkin-topic"), clock));
-    service = proxy(new RegistrationSubmissionService(policies, members, registrations, cycles,
-        answers, offers, new RegistrationAnswerValidator(), new AuditService(audits,
-            JsonMapper.builder().build()), publisher, clock));
+        new EventTopicRouter("activity-topic", "registration-topic"), clock));
+    RegistrationSubmissionExecutor executor = proxy(new RegistrationSubmissionExecutor(policies,
+        members, registrations, cycles, answers, offers,
+        new AuditService(audits, JsonMapper.builder().build()), publisher, clock));
+    service = new RegistrationSubmissionService(policies, new RegistrationAnswerValidator(),
+        executor, new org.springframework.beans.factory.support.StaticListableBeanFactory()
+            .getBeanProvider(com.volunteerflow.infrastructure.metrics.PerformanceMetrics.class));
   }
 
   private int stage(Object row) {

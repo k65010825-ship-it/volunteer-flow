@@ -56,6 +56,14 @@ class ActivityServiceTest {
   void persistSingleRowWrites() {
     when(activityMapper.updateById(any(Activity.class))).thenReturn(1);
     when(positionMapper.insert(any(ActivityPosition.class))).thenReturn(1);
+    when(detailCache.getOrLoad(anyLong(), any()))
+        .thenAnswer(
+            invocation -> {
+              @SuppressWarnings("unchecked")
+              java.util.function.Supplier<Optional<ActivityService.ActivityDetail>> loader =
+                  invocation.getArgument(1);
+              return loader == null ? Optional.empty() : loader.get();
+            });
   }
 
   @Test
@@ -391,7 +399,7 @@ class ActivityServiceTest {
 
     assertThat(detail.positions()).containsExactly(active);
     verify(positionMapper, never()).selectManageableByActivity(anyLong(), anyLong());
-    verify(detailCache).put(detail);
+    verify(detailCache).getOrLoad(eq(1L), any());
   }
 
   @Test
@@ -400,7 +408,7 @@ class ActivityServiceTest {
     published.setStatus("PUBLISHED");
     ActivityService.ActivityDetail cached =
         new ActivityService.ActivityDetail(published, List.of(activePosition()));
-    when(detailCache.get(1L)).thenReturn(Optional.of(cached));
+    doReturn(Optional.of(cached)).when(detailCache).getOrLoad(eq(1L), any());
 
     ActivityService.ActivityDetail result = service.detail(7L, 1L);
 
@@ -415,7 +423,6 @@ class ActivityServiceTest {
     Activity published = validDraft();
     published.setStatus("PUBLISHED");
     ActivityPosition active = activePosition();
-    when(detailCache.get(1L)).thenReturn(Optional.empty());
     when(activityMapper.selectById(1L)).thenReturn(published);
     when(positionMapper.selectActiveByActivity(100L, 1L)).thenReturn(List.of(active));
 
@@ -423,13 +430,12 @@ class ActivityServiceTest {
 
     assertThat(result.activity()).isSameAs(published);
     assertThat(result.positions()).containsExactly(active);
-    verify(detailCache).put(result);
+    verify(detailCache).getOrLoad(eq(1L), any());
   }
 
   @Test
   void draftDetailUsesDatabaseAndIsNotCached() {
     Activity draft = validDraft();
-    when(detailCache.get(1L)).thenReturn(Optional.empty());
     when(activityMapper.selectById(1L)).thenReturn(draft);
     when(positionMapper.selectActiveByActivity(100L, 1L)).thenReturn(List.of());
 

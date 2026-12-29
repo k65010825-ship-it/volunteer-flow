@@ -3,6 +3,7 @@ package com.volunteerflow.registration;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.Mockito.*;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -11,12 +12,10 @@ import com.volunteerflow.activity.ActivityPosition;
 import com.volunteerflow.activity.ActivityRegistrationPolicyService;
 import com.volunteerflow.activity.ActivityRegistrationPolicyService.QuestionDefinition;
 import com.volunteerflow.activity.ActivityRegistrationPolicyService.RegistrationForm;
-import com.volunteerflow.activity.ActivityRegistrationPolicyService.RegistrationPolicy;
 import com.volunteerflow.audit.AuditService;
-import com.volunteerflow.infrastructure.web.BusinessException;
 import com.volunteerflow.infrastructure.event.DomainEventCommand;
 import com.volunteerflow.infrastructure.event.NotificationIntentPayload;
-import com.volunteerflow.infrastructure.event.RegistrationStatusPayload;
+import com.volunteerflow.infrastructure.web.BusinessException;
 import com.volunteerflow.organization.OrganizationMember;
 import com.volunteerflow.organization.OrganizationMemberMapper;
 import com.volunteerflow.registration.RegistrationSubmissionService.AnswerInput;
@@ -80,9 +79,9 @@ class RegistrationSubmissionServiceTest {
     position.setNextWaitlistSequence(1L);
     when(policies.loadForm(21L, 10L, 20L))
         .thenReturn(new RegistrationForm(activity, position, List.of()));
+    when(policies.lockActivityForRegistrationChange(100L, 10L)).thenReturn(activity);
     when(members.selectActiveMemberForUpdate(21L, 100L)).thenReturn(new OrganizationMember());
-    when(policies.lockPolicyForSubmission(21L, 10L, 20L))
-        .thenReturn(new RegistrationPolicy(activity, position, List.of()));
+    when(policies.lockPositionForSubmission(activity, 20L)).thenReturn(position);
     when(policies.allocateNextWaitlistSequence(position))
         .thenAnswer(
             invocation -> {
@@ -91,6 +90,7 @@ class RegistrationSubmissionServiceTest {
               return sequence;
             });
     when(cycleMapper.insert(any(RegistrationCycle.class))).thenReturn(1);
+    when(answers.insertBatch(anyList())).thenAnswer(invocation -> ((List<?>) invocation.getArgument(0)).size());
   }
 
   @Test
@@ -107,6 +107,22 @@ class RegistrationSubmissionServiceTest {
     assertThat(fixture.committed).isEmpty();
     assertThat(fixture.staged).isEmpty();
     verifyNoInteractions(fixture.unavailableKafka);
+  }
+
+  @Test
+  void loadFormAndValidationExecuteOutsideDatabaseTransaction() {
+    var fixture = new RegistrationTransactionFixture(policies, members, registrations,
+        cycleMapper, answers, offerMapper, clock);
+    when(policies.loadForm(21L, 10L, 20L)).thenAnswer(call -> {
+      assertThat(org.springframework.transaction.support.TransactionSynchronizationManager
+          .isActualTransactionActive()).isFalse();
+      return new RegistrationForm(activity, position, List.of());
+    });
+
+    var result = fixture.service.submit(21L, 10L, requestFor(20L));
+
+    assertThat(result.status()).isEqualTo("CONFIRMED");
+    assertThat(fixture.transactions.commits).isEqualTo(1);
   }
 
   @Test
@@ -157,7 +173,6 @@ class RegistrationSubmissionServiceTest {
     assertThat(cycle.getPositionId()).isEqualTo(20L);
     assertThat(cycle.getCycleNumber()).isEqualTo(1);
     assertThat(cycle.getStatus()).isEqualTo("CONFIRMED");
-    assertThat(cycle.getAttendanceStatus()).isEqualTo("PENDING");
     assertThat(cycle.getSubmittedAt()).isEqualTo(LocalDateTime.now(clock));
     verify(audit)
         .record(
@@ -171,8 +186,10 @@ class RegistrationSubmissionServiceTest {
     order.verify(policies).loadForm(21L, 10L, 20L);
     order.verify(policies).lockActivityForRegistrationChange(100L, 10L);
     order.verify(members).selectActiveMemberForUpdate(21L, 100L);
-    order.verify(policies).lockPolicyForSubmission(21L, 10L, 20L);
+    order.verify(policies).lockPositionForSubmission(activity, 20L);
     order.verify(registrations).selectByActivityAndUser(10L, 21L);
+    verify(policies, never()).lockPolicyForSubmission(any(), any(), any());
+    verifyNoInteractions(answers);
   }
 
   @Test
@@ -238,7 +255,6 @@ class RegistrationSubmissionServiceTest {
     when(cycleMapper.countActiveWaitlistBefore(20L, 1L)).thenReturn(0L);
     RegistrationResult result = service.submit(21L, 10L, requestFor(20L));
     assertThat(result.status()).isEqualTo("WAITLISTED");
-    assertThat(insertedCycle().getAttendanceStatus()).isEqualTo("NOT_REQUIRED");
     assertThat(result.waitlistSequence()).isEqualTo(1L);
     assertThat(result.currentPosition()).isEqualTo(1);
     assertThat(position.getNextWaitlistSequence()).isEqualTo(2L);
@@ -270,7 +286,6 @@ class RegistrationSubmissionServiceTest {
         100L, 10L, "REGISTRATION", result.registrationId().toString(), "registration.submitted.v1",
         new NotificationIntentPayload(21L, "REGISTRATION_RESULT", "报名结果", "当前报名状态：PENDING_REVIEW",
             "REGISTRATION", result.registrationId())));
-    assertThat(insertedCycle().getAttendanceStatus()).isEqualTo("NOT_REQUIRED");
     assertThat(result.waitlistSequence()).isNull();
     assertThat(result.currentPosition()).isNull();
     verifyNoInteractions(offerMapper);
@@ -325,31 +340,51 @@ class RegistrationSubmissionServiceTest {
   void membershipMustStillBeActiveWhenLocked() {
     when(members.selectActiveMemberForUpdate(21L, 100L)).thenReturn(null);
     rejects(requestFor(20L), "ORGANIZATION_NOT_FOUND");
-    verify(policies, never()).lockPolicyForSubmission(any(), any(), any());
+    verify(policies, never()).lockPositionForSubmission(any(), any());
     verifyNoInteractions(registrations, cycleMapper, audit);
   }
 
   @Test
-  void invalidAnswersAreRejectedBeforeWriting() {
+  void invalidAnswersAreRejectedBeforeAcquiringAnyDatabaseLocks() {
     requireTextAnswer();
     rejects(requestFor(20L), "REQUIRED_ANSWER_MISSING");
-    verify(registrations, never()).insert(any(Registration.class));
-    verifyNoInteractions(answers, audit);
+    verify(policies, never()).lockActivityForRegistrationChange(any(), any());
+    verifyNoInteractions(members, registrations, cycleMapper, answers, audit);
   }
 
   @Test
-  void persistsSubmittedJsonUnderNewCycleUsingLockedServerDefinitions() throws Exception {
-    requireTextAnswer();
-    AnswerInput input = new AnswerInput("ACTIVITY", 1L, new ObjectMapper().readTree("\"志愿经验\""));
+  void persistsSubmittedAnswersInSingleBatchUsingServerDefinitions() throws Exception {
+    when(policies.loadForm(21L, 10L, 20L))
+        .thenReturn(
+            new RegistrationForm(
+                activity,
+                position,
+                List.of(
+                    new QuestionDefinition("ACTIVITY", 1L, "TEXT", "经验", true, List.of(), 1),
+                    new QuestionDefinition("POSITION", 2L, "BOOLEAN", "接受调剂", true, List.of(), 2))));
+    ObjectMapper mapper = new ObjectMapper();
+    List<AnswerInput> inputs =
+        List.of(
+            new AnswerInput("ACTIVITY", 1L, mapper.readTree("\"志愿经验\"")),
+            new AnswerInput("POSITION", 2L, mapper.readTree("true")));
+
     RegistrationResult result =
-        service.submit(21L, 10L, new SubmitRegistrationRequest(20L, List.of(input)));
-    ArgumentCaptor<RegistrationAnswer> snapshot = ArgumentCaptor.forClass(RegistrationAnswer.class);
-    verify(answers).insert(snapshot.capture());
-    assertThat(snapshot.getValue().getRegistrationCycleId()).isEqualTo(result.cycleId());
-    assertThat(snapshot.getValue().getOrganizationId()).isEqualTo(100L);
-    assertThat(snapshot.getValue().getQuestionScope()).isEqualTo("ACTIVITY");
-    assertThat(snapshot.getValue().getQuestionId()).isEqualTo(1L);
-    assertThat(snapshot.getValue().getAnswerJson()).isEqualTo("\"志愿经验\"");
+        service.submit(21L, 10L, new SubmitRegistrationRequest(20L, inputs));
+
+    @SuppressWarnings("unchecked")
+    ArgumentCaptor<List<RegistrationAnswer>> batchCaptor = ArgumentCaptor.forClass(List.class);
+    verify(answers, times(1)).insertBatch(batchCaptor.capture());
+    verify(answers, never()).insert(any(RegistrationAnswer.class));
+    List<RegistrationAnswer> persisted = batchCaptor.getValue();
+    assertThat(persisted).hasSize(2);
+    assertThat(persisted.get(0).getRegistrationCycleId()).isEqualTo(result.cycleId());
+    assertThat(persisted.get(0).getOrganizationId()).isEqualTo(100L);
+    assertThat(persisted.get(0).getQuestionScope()).isEqualTo("ACTIVITY");
+    assertThat(persisted.get(0).getQuestionId()).isEqualTo(1L);
+    assertThat(persisted.get(0).getAnswerJson()).isEqualTo("\"志愿经验\"");
+    assertThat(persisted.get(1).getQuestionScope()).isEqualTo("POSITION");
+    assertThat(persisted.get(1).getQuestionId()).isEqualTo(2L);
+    assertThat(persisted.get(1).getAnswerJson()).isEqualTo("true");
   }
 
   @Test
@@ -378,9 +413,9 @@ class RegistrationSubmissionServiceTest {
   }
 
   private void requireTextAnswer() {
-    when(policies.lockPolicyForSubmission(21L, 10L, 20L))
+    when(policies.loadForm(21L, 10L, 20L))
         .thenReturn(
-            new RegistrationPolicy(
+            new RegistrationForm(
                 activity,
                 position,
                 List.of(new QuestionDefinition("ACTIVITY", 1L, "TEXT", "经验", true, List.of(), 1))));

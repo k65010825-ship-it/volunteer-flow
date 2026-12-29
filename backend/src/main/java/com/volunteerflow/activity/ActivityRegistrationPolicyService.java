@@ -8,6 +8,9 @@ import java.io.IOException;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Profile;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -26,6 +29,7 @@ public class ActivityRegistrationPolicyService {
   private final ActivityPositionQuestionMapper positionQuestions;
   private final OrganizationAuthorizationService authorization;
   private final ObjectMapper objectMapper;
+  private final RegistrationFormCache formCache;
 
   public ActivityRegistrationPolicyService(
       ActivityMapper activities,
@@ -34,16 +38,62 @@ public class ActivityRegistrationPolicyService {
       ActivityPositionQuestionMapper positionQuestions,
       OrganizationAuthorizationService authorization,
       ObjectMapper objectMapper) {
+    this(
+        activities,
+        positions,
+        activityQuestions,
+        positionQuestions,
+        authorization,
+        objectMapper,
+        (RegistrationFormCache) null);
+  }
+
+  @Autowired
+  public ActivityRegistrationPolicyService(
+      ActivityMapper activities,
+      ActivityPositionMapper positions,
+      ActivityQuestionMapper activityQuestions,
+      ActivityPositionQuestionMapper positionQuestions,
+      OrganizationAuthorizationService authorization,
+      ObjectMapper objectMapper,
+      ObjectProvider<RegistrationFormCache> formCacheProvider) {
+    this(
+        activities,
+        positions,
+        activityQuestions,
+        positionQuestions,
+        authorization,
+        objectMapper,
+        formCacheProvider.getIfAvailable());
+  }
+
+  ActivityRegistrationPolicyService(
+      ActivityMapper activities,
+      ActivityPositionMapper positions,
+      ActivityQuestionMapper activityQuestions,
+      ActivityPositionQuestionMapper positionQuestions,
+      OrganizationAuthorizationService authorization,
+      ObjectMapper objectMapper,
+      RegistrationFormCache formCache) {
     this.activities = activities;
     this.positions = positions;
     this.activityQuestions = activityQuestions;
     this.positionQuestions = positionQuestions;
     this.authorization = authorization;
     this.objectMapper = objectMapper;
+    this.formCache = formCache;
   }
 
-  @Transactional(readOnly = true)
   public RegistrationForm loadForm(Long userId, Long activityId, Long positionId) {
+    if (formCache != null) {
+      Optional<RegistrationForm> cached =
+          formCache.getOrLoad(activityId, positionId, () -> loadPublishedFormFromDb(activityId, positionId));
+      if (cached.isPresent()) {
+        RegistrationForm form = cached.orElseThrow();
+        authorization.requireMembership(userId, form.activity().getOrganizationId());
+        return form;
+      }
+    }
     Activity activity = publishedActivity(userId, activityId);
     ActivityPosition position = requirePosition(positions.selectById(positionId), activity);
     return new RegistrationForm(activity, position, loadQuestions(activity, position));
@@ -57,14 +107,33 @@ public class ActivityRegistrationPolicyService {
     return new RegistrationPolicy(activity, position, loadQuestions(activity, position));
   }
 
-  /** Registration writers acquire this ancestor before any member/position/cycle/offer lock. */
+  /**
+   * Acquires a shared lock on the activity so concurrent registrations across distinct positions
+   * run in parallel while still blocking concurrent cancellation or finalization.
+   */
   @Transactional(propagation = Propagation.MANDATORY)
   public Activity lockActivityForRegistrationChange(Long organizationId, Long activityId) {
-    Activity activity = activities.selectByIdForUpdate(activityId);
+    Activity activity = activities.selectByIdForShare(activityId);
     if (activity == null || !organizationId.equals(activity.getOrganizationId())) {
       throw new BusinessException(HttpStatus.NOT_FOUND, "ACTIVITY_NOT_FOUND", "Activity was not found");
     }
     return activity;
+  }
+
+  /**
+   * Locks only the target position row after the caller already holds the parent activity shared
+   * lock and active membership lock, avoiding redundant activity/question re-reads inside the
+   * critical section.
+   */
+  @Transactional(propagation = Propagation.MANDATORY)
+  public ActivityPosition lockPositionForSubmission(Activity lockedActivity, Long positionId) {
+    if (lockedActivity == null || !"PUBLISHED".equals(lockedActivity.getStatus())) {
+      throw new BusinessException(
+          HttpStatus.UNPROCESSABLE_ENTITY,
+          "ACTIVITY_NOT_PUBLISHED",
+          "Activity is not open for registration");
+    }
+    return requirePosition(positions.selectByIdForUpdate(positionId), lockedActivity);
   }
 
   /** Current nonlocking source for offer admission; safe after existing member/position locks. */
@@ -117,6 +186,21 @@ public class ActivityRegistrationPolicyService {
 
   public record CancellationTiming(
       LocalDateTime freeCancelDeadlineAt, LocalDateTime activityStartAt) {}
+
+  private Optional<RegistrationForm> loadPublishedFormFromDb(Long activityId, Long positionId) {
+    Activity activity = activities.selectById(activityId);
+    if (activity == null || !"PUBLISHED".equals(activity.getStatus())) {
+      return Optional.empty();
+    }
+    ActivityPosition position = positions.selectById(positionId);
+    if (position == null
+        || !activity.getId().equals(position.getActivityId())
+        || !activity.getOrganizationId().equals(position.getOrganizationId())
+        || !"ACTIVE".equals(position.getStatus())) {
+      return Optional.empty();
+    }
+    return Optional.of(new RegistrationForm(activity, position, loadQuestions(activity, position)));
+  }
 
   private Activity publishedActivity(Long userId, Long activityId) {
     Activity activity = activities.selectById(activityId);

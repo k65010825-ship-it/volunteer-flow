@@ -2,68 +2,141 @@ package com.volunteerflow.activity;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.volunteerflow.infrastructure.metrics.PerformanceMetrics;
 import com.volunteerflow.infrastructure.redis.RedisKeyFactory;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataAccessException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
-/** Best-effort Cache Aside gateway for published activity details. */
+/**
+ * Best-effort Cache Aside gateway for published activity details with singleflight breakdown
+ * protection and short-TTL null sentinel penetration protection.
+ */
 @Component
 public class ActivityDetailCache {
 
+  static final String NULL_SENTINEL = "__NULL__";
+
   private static final Logger log = LoggerFactory.getLogger(ActivityDetailCache.class);
+  private static final String CACHE_NAME = "activity_detail";
   private static final int SCHEMA_VERSION = 1;
+  private static final long SINGLEFLIGHT_WAIT_TIMEOUT_MILLIS = 3_000L;
   private static final Set<String> REGISTRATION_MODES = Set.of("FIRST_COME", "REVIEW");
 
   private final StringRedisTemplate redis;
   private final ObjectMapper objectMapper;
   private final RedisKeyFactory keys;
   private final ActivityDetailCacheProperties properties;
+  private final PerformanceMetrics metrics;
+  private final ConcurrentHashMap<Long, CompletableFuture<Optional<ActivityService.ActivityDetail>>>
+      inFlight = new ConcurrentHashMap<>();
 
   public ActivityDetailCache(
       StringRedisTemplate redis,
       ObjectMapper objectMapper,
       RedisKeyFactory keys,
       ActivityDetailCacheProperties properties) {
+    this(redis, objectMapper, keys, properties, PerformanceMetrics.noop());
+  }
+
+  @Autowired
+  public ActivityDetailCache(
+      StringRedisTemplate redis,
+      ObjectMapper objectMapper,
+      RedisKeyFactory keys,
+      ActivityDetailCacheProperties properties,
+      ObjectProvider<PerformanceMetrics> metricsProvider) {
+    this(
+        redis,
+        objectMapper,
+        keys,
+        properties,
+        metricsProvider.getIfAvailable(PerformanceMetrics::noop));
+  }
+
+  ActivityDetailCache(
+      StringRedisTemplate redis,
+      ObjectMapper objectMapper,
+      RedisKeyFactory keys,
+      ActivityDetailCacheProperties properties,
+      PerformanceMetrics metrics) {
     this.redis = redis;
     this.objectMapper = objectMapper;
     this.keys = keys;
     this.properties = properties;
+    this.metrics = metrics == null ? PerformanceMetrics.noop() : metrics;
   }
 
   public Optional<ActivityService.ActivityDetail> get(Long activityId) {
-    String key = key(activityId);
-    String json;
-    try {
-      json = redis.opsForValue().get(key);
-    } catch (DataAccessException exception) {
-      log.warn(
-          "Activity detail cache read failed activityId={} cause={}; falling back to MySQL",
-          activityId,
-          exception.getClass().getSimpleName());
+    CacheLookup lookup = lookup(activityId);
+    return lookup.detail();
+  }
+
+  /**
+   * Reads from Redis or coalesces concurrent cache-miss database loads via per-JVM singleflight.
+   * Non-existent activities are cached briefly via {@link #NULL_SENTINEL}; non-published activities
+   * (e.g. drafts) are returned without caching.
+   */
+  public Optional<ActivityService.ActivityDetail> getOrLoad(
+      Long activityId, Supplier<Optional<ActivityService.ActivityDetail>> loader) {
+    CacheLookup lookup = lookup(activityId);
+    if (lookup.state() == LookupState.HIT) {
+      metrics.recordCache(CACHE_NAME, "hit");
+      return lookup.detail();
+    }
+    if (lookup.state() == LookupState.NULL_HIT) {
+      metrics.recordCache(CACHE_NAME, "null_hit");
       return Optional.empty();
     }
-    if (json == null) {
-      return Optional.empty();
+    if (lookup.state() == LookupState.ERROR) {
+      metrics.recordCache(CACHE_NAME, "error");
+      return loader.get();
     }
+
+    CompletableFuture<Optional<ActivityService.ActivityDetail>> created = new CompletableFuture<>();
+    CompletableFuture<Optional<ActivityService.ActivityDetail>> existing =
+        inFlight.putIfAbsent(activityId, created);
+    if (existing != null) {
+      metrics.recordCache(CACHE_NAME, "singleflight_wait");
+      return joinLeader(existing, loader);
+    }
+
+    metrics.recordCache(CACHE_NAME, "miss");
     try {
-      CacheDocument document = objectMapper.readValue(json, CacheDocument.class);
-      validate(document, activityId);
-      return Optional.of(document.toDetail());
-    } catch (JsonProcessingException | IllegalArgumentException exception) {
-      log.warn(
-          "Invalid activity detail cache entry activityId={}; treating it as a miss", activityId);
-      evict(activityId);
-      return Optional.empty();
+      Optional<ActivityService.ActivityDetail> loaded = loader.get();
+      if (loaded.isEmpty()) {
+        putNull(activityId);
+      } else {
+        ActivityService.ActivityDetail detail = loaded.orElseThrow();
+        if ("PUBLISHED".equals(detail.activity().getStatus())) {
+          put(detail);
+        }
+      }
+      created.complete(loaded);
+      return loaded;
+    } catch (Throwable failure) {
+      created.completeExceptionally(failure);
+      throw failure;
+    } finally {
+      inFlight.remove(activityId, created);
     }
   }
 
@@ -74,7 +147,7 @@ public class ActivityDetailCache {
     Long activityId = detail.activity().getId();
     try {
       String json = objectMapper.writeValueAsString(CacheDocument.from(detail));
-      redis.opsForValue().set(key(activityId), json, randomizedTtl());
+      redis.opsForValue().set(key(activityId), json, randomizedTtl(properties.ttl()));
     } catch (JsonProcessingException | DataAccessException exception) {
       log.warn(
           "Activity detail cache write failed activityId={} cause={}; returning database result",
@@ -94,16 +167,101 @@ public class ActivityDetailCache {
     }
   }
 
+  private void putNull(Long activityId) {
+    try {
+      redis
+          .opsForValue()
+          .set(key(activityId), NULL_SENTINEL, randomizedNullTtl(properties.nullTtl()));
+    } catch (DataAccessException exception) {
+      log.warn(
+          "Activity detail null-sentinel write failed activityId={} cause={}",
+          activityId,
+          exception.getClass().getSimpleName());
+    }
+  }
+
+  private CacheLookup lookup(Long activityId) {
+    String key = key(activityId);
+    String json;
+    try {
+      json = redis.opsForValue().get(key);
+    } catch (DataAccessException exception) {
+      log.warn(
+          "Activity detail cache read failed activityId={} cause={}; falling back to MySQL",
+          activityId,
+          exception.getClass().getSimpleName());
+      return new CacheLookup(LookupState.ERROR, Optional.empty());
+    }
+    if (json == null) {
+      return new CacheLookup(LookupState.MISS, Optional.empty());
+    }
+    if (NULL_SENTINEL.equals(json)) {
+      return new CacheLookup(LookupState.NULL_HIT, Optional.empty());
+    }
+    try {
+      CacheDocument document = objectMapper.readValue(json, CacheDocument.class);
+      validate(document, activityId);
+      return new CacheLookup(LookupState.HIT, Optional.of(document.toDetail()));
+    } catch (JsonProcessingException | IllegalArgumentException exception) {
+      log.warn(
+          "Invalid activity detail cache entry activityId={}; treating it as a miss", activityId);
+      evict(activityId);
+      return new CacheLookup(LookupState.MISS, Optional.empty());
+    }
+  }
+
+  private Optional<ActivityService.ActivityDetail> joinLeader(
+      CompletableFuture<Optional<ActivityService.ActivityDetail>> future,
+      Supplier<Optional<ActivityService.ActivityDetail>> loader) {
+    try {
+      return future.get(SINGLEFLIGHT_WAIT_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS);
+    } catch (TimeoutException timeout) {
+      metrics.recordCache(CACHE_NAME, "singleflight_timeout");
+      log.warn("Activity detail singleflight wait timed out after {}ms; falling back to loader",
+          SINGLEFLIGHT_WAIT_TIMEOUT_MILLIS);
+      return loader.get();
+    } catch (InterruptedException interrupted) {
+      Thread.currentThread().interrupt();
+      throw new IllegalStateException("Interrupted while waiting for activity detail cache load",
+          interrupted);
+    } catch (ExecutionException | CompletionException exception) {
+      Throwable cause = exception.getCause();
+      if (cause instanceof RuntimeException runtime) {
+        throw runtime;
+      }
+      if (cause instanceof Error error) {
+        throw error;
+      }
+      throw new IllegalStateException("Activity detail cache load failed", cause);
+    }
+  }
+
   private String key(Long activityId) {
     return keys.key("activity-detail", activityId + ":v1");
   }
 
-  private Duration randomizedTtl() {
+  private Duration randomizedTtl(Duration base) {
     long maxJitterMillis = properties.maxJitter().toMillis();
     long jitterMillis =
         maxJitterMillis == 0 ? 0 : ThreadLocalRandom.current().nextLong(maxJitterMillis + 1);
-    return properties.ttl().plusMillis(jitterMillis);
+    return base.plusMillis(jitterMillis);
   }
+
+  private Duration randomizedNullTtl(Duration baseNullTtl) {
+    long maxJitterMillis = Math.min(properties.maxJitter().toMillis(), baseNullTtl.toMillis() / 2);
+    long jitterMillis =
+        maxJitterMillis <= 0 ? 0 : ThreadLocalRandom.current().nextLong(maxJitterMillis + 1);
+    return baseNullTtl.plusMillis(jitterMillis);
+  }
+
+  private enum LookupState {
+    HIT,
+    NULL_HIT,
+    MISS,
+    ERROR
+  }
+
+  private record CacheLookup(LookupState state, Optional<ActivityService.ActivityDetail> detail) {}
 
   private void validate(CacheDocument document, Long expectedActivityId) {
     if (document == null

@@ -139,6 +139,31 @@ class ActivityRegistrationPolicyServiceTest {
     verifyNoInteractions(activityQuestionMapper, positionQuestionMapper);
   }
 
+  @Test
+  void lockActivityForRegistrationChangeUsesSharedLock() {
+    Activity published = publishedActivity();
+    when(activityMapper.selectByIdForShare(10L)).thenReturn(published);
+
+    Activity locked = service.lockActivityForRegistrationChange(100L, 10L);
+
+    assertThat(locked).isSameAs(published);
+    verify(activityMapper).selectByIdForShare(10L);
+    verify(activityMapper, never()).selectByIdForUpdate(anyLong());
+  }
+
+  @Test
+  void lockPositionForSubmissionLocksOnlyTargetPositionWithoutReReadingQuestions() {
+    Activity published = publishedActivity();
+    ActivityPosition position = activePosition();
+    when(positionMapper.selectByIdForUpdate(30L)).thenReturn(position);
+
+    ActivityPosition locked = service.lockPositionForSubmission(published, 30L);
+
+    assertThat(locked).isSameAs(position);
+    verify(positionMapper).selectByIdForUpdate(30L);
+    verifyNoInteractions(activityMapper, activityQuestionMapper, positionQuestionMapper, authorization);
+  }
+
   private Activity publishedActivity() {
     Activity activity = new Activity();
     activity.setId(10L);

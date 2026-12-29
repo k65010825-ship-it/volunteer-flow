@@ -55,6 +55,11 @@ public interface ActivityMapper extends BaseMapper<Activity> {
   @Options(flushCache = Options.FlushCachePolicy.TRUE)
   Activity selectByIdForUpdate(@Param("id") Long id);
 
+  /** Shared lock prevents concurrent cancellation/finalization while allowing multi-position writes in parallel. */
+  @Select("SELECT * FROM activity WHERE id=#{id} FOR SHARE")
+  @Options(flushCache = Options.FlushCachePolicy.TRUE)
+  Activity selectByIdForShare(@Param("id") Long id);
+
   @Update(
       """
       UPDATE activity SET status='CANCELED', canceled_at=#{canceledAt}, version=version+1

@@ -424,21 +424,31 @@ public class ActivityService {
   }
 
   public ActivityDetail detail(Long userId, Long id) {
-    var cached = detailCache.get(id);
-    if (cached.isPresent()) {
-      ActivityDetail detail = cached.orElseThrow();
-      authorizeDetail(userId, detail.activity());
-      return detail;
+    ActivityDetail loaded =
+        detailCache
+            .getOrLoad(id, () -> loadDetailFromDatabase(id))
+            .orElseThrow(this::activityNotFound);
+    authorizeDetail(userId, loaded.activity());
+    if (loaded.positions() != null) {
+      return loaded;
     }
-    Activity activity = required(id);
-    authorizeDetail(userId, activity);
-    ActivityDetail detail =
+    return new ActivityDetail(
+        loaded.activity(),
+        positions.selectActiveByActivity(loaded.activity().getOrganizationId(), id));
+  }
+
+  private java.util.Optional<ActivityDetail> loadDetailFromDatabase(Long id) {
+    Activity activity = activities.selectById(id);
+    if (activity == null) {
+      return java.util.Optional.empty();
+    }
+    if (!"PUBLISHED".equals(activity.getStatus())) {
+      // Defer position reads until after authorizeDetail so non-members cannot trigger extra queries.
+      return java.util.Optional.of(new ActivityDetail(activity, null));
+    }
+    return java.util.Optional.of(
         new ActivityDetail(
-            activity, positions.selectActiveByActivity(activity.getOrganizationId(), id));
-    if ("PUBLISHED".equals(activity.getStatus())) {
-      detailCache.put(detail);
-    }
-    return detail;
+            activity, positions.selectActiveByActivity(activity.getOrganizationId(), id)));
   }
 
   private void authorizeDetail(Long userId, Activity activity) {

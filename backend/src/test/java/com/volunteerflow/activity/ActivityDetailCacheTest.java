@@ -185,6 +185,107 @@ class ActivityDetailCacheTest {
     org.assertj.core.api.Assertions.assertThatThrownBy(() -> cache.evict(10L)).isSameAs(failure);
   }
 
+  @Test
+  void nullSentinelPreventsPenetrationWithoutRepeatedDatabaseReads() {
+    java.util.concurrent.atomic.AtomicInteger dbLoads = new java.util.concurrent.atomic.AtomicInteger();
+    when(values.get("volunteerflow:test:activity-detail:999:v1"))
+        .thenReturn(null)
+        .thenReturn(ActivityDetailCache.NULL_SENTINEL);
+
+    assertThat(
+            cache.getOrLoad(
+                999L,
+                () -> {
+                  dbLoads.incrementAndGet();
+                  return java.util.Optional.empty();
+                }))
+        .isEmpty();
+    assertThat(
+            cache.getOrLoad(
+                999L,
+                () -> {
+                  dbLoads.incrementAndGet();
+                  return java.util.Optional.empty();
+                }))
+        .isEmpty();
+
+    assertThat(dbLoads.get()).isEqualTo(1);
+    ArgumentCaptor<Duration> ttl = ArgumentCaptor.forClass(Duration.class);
+    verify(values)
+        .set(
+            org.mockito.ArgumentMatchers.eq("volunteerflow:test:activity-detail:999:v1"),
+            org.mockito.ArgumentMatchers.eq(ActivityDetailCache.NULL_SENTINEL),
+            ttl.capture());
+    assertThat(ttl.getValue()).isBetween(Duration.ofSeconds(30), Duration.ofSeconds(45));
+  }
+
+  @Test
+  void singleflightCoalescesConcurrentCacheMissLoadsIntoOneDatabaseQuery() throws Exception {
+    when(values.get("volunteerflow:test:activity-detail:10:v1")).thenReturn(null);
+    java.util.concurrent.atomic.AtomicInteger dbLoads = new java.util.concurrent.atomic.AtomicInteger();
+    java.util.concurrent.CountDownLatch enteredLoader = new java.util.concurrent.CountDownLatch(1);
+    java.util.concurrent.CountDownLatch releaseLoader = new java.util.concurrent.CountDownLatch(1);
+    java.util.concurrent.CountDownLatch startWaiters = new java.util.concurrent.CountDownLatch(1);
+    java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(20);
+    try {
+      ActivityService.ActivityDetail detail = publishedDetail();
+      java.util.concurrent.Future<java.util.Optional<ActivityService.ActivityDetail>> leader =
+          pool.submit(
+              () ->
+                  cache.getOrLoad(
+                      10L,
+                      () -> {
+                        dbLoads.incrementAndGet();
+                        enteredLoader.countDown();
+                        try {
+                          releaseLoader.await(5, java.util.concurrent.TimeUnit.SECONDS);
+                        } catch (InterruptedException interrupted) {
+                          Thread.currentThread().interrupt();
+                        }
+                        return java.util.Optional.of(detail);
+                      }));
+      assertThat(enteredLoader.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+
+      java.util.List<java.util.concurrent.Future<java.util.Optional<ActivityService.ActivityDetail>>>
+          waiters = new java.util.ArrayList<>();
+      for (int i = 0; i < 19; i++) {
+        waiters.add(
+            pool.submit(
+                () -> {
+                  startWaiters.await();
+                  return cache.getOrLoad(
+                      10L,
+                      () -> {
+                        dbLoads.incrementAndGet();
+                        return java.util.Optional.of(detail);
+                      });
+                }));
+      }
+      startWaiters.countDown();
+      Thread.sleep(50);
+      releaseLoader.countDown();
+
+      assertThat(leader.get(5, java.util.concurrent.TimeUnit.SECONDS)).contains(detail);
+      for (var waiter : waiters) {
+        assertThat(waiter.get(5, java.util.concurrent.TimeUnit.SECONDS)).contains(detail);
+      }
+      assertThat(dbLoads.get()).isEqualTo(1);
+    } finally {
+      pool.shutdownNow();
+    }
+  }
+
+  @Test
+  void draftDetailReturnedFromLoaderIsNeverCachedAsValueOrNull() {
+    when(values.get("volunteerflow:test:activity-detail:10:v1")).thenReturn(null);
+    ActivityService.ActivityDetail draft = publishedDetail();
+    draft.activity().setStatus("DRAFT");
+
+    assertThat(cache.getOrLoad(10L, () -> java.util.Optional.of(draft))).contains(draft);
+
+    verify(values, never()).set(anyString(), anyString(), any(Duration.class));
+  }
+
   private ActivityService.ActivityDetail publishedDetail() {
     Activity activity = new Activity();
     activity.setId(10L);

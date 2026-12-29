@@ -12,8 +12,9 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 class ActivityDetailCacheInvalidatorTest {
 
   private final ActivityDetailCache cache = mock(ActivityDetailCache.class);
+  private final RegistrationFormCache formCache = mock(RegistrationFormCache.class);
   private final ActivityDetailCacheInvalidator invalidator =
-      new ActivityDetailCacheInvalidator(cache);
+      new ActivityDetailCacheInvalidator(cache, formCache);
 
   @AfterEach
   void clearTransactionState() {
@@ -24,16 +25,17 @@ class ActivityDetailCacheInvalidatorTest {
   }
 
   @Test
-  void activeTransactionEvictsOnlyAfterCommit() {
+  void activeTransactionEvictsBothCachesOnlyAfterCommit() {
     beginTransactionSynchronization();
 
     invalidator.evictAfterCommit(10L);
 
-    verifyNoInteractions(cache);
+    verifyNoInteractions(cache, formCache);
     TransactionSynchronization synchronization =
         TransactionSynchronizationManager.getSynchronizations().get(0);
     synchronization.afterCommit();
     verify(cache).evict(10L);
+    verify(formCache).evictActivity(10L);
   }
 
   @Test
@@ -44,7 +46,7 @@ class ActivityDetailCacheInvalidatorTest {
     TransactionSynchronizationManager.getSynchronizations().get(0)
         .afterCompletion(TransactionSynchronization.STATUS_ROLLED_BACK);
 
-    verifyNoInteractions(cache);
+    verifyNoInteractions(cache, formCache);
   }
 
   @Test
@@ -52,6 +54,7 @@ class ActivityDetailCacheInvalidatorTest {
     invalidator.evictAfterCommit(10L);
 
     verify(cache).evict(10L);
+    verify(formCache).evictActivity(10L);
   }
 
   private void beginTransactionSynchronization() {
