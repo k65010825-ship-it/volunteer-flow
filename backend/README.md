@@ -1,51 +1,63 @@
 # VolunteerFlow 后端
 
-Java 17、Spring Boot 3.5、MyBatis-Plus、MySQL、Flyway 和 Spring Data Redis 的模块化单体工程。阶段 1 已实现认证、组织、邀请码、组织级单角色 RBAC，以及活动和多岗位生命周期。
+基于 Java 17、Spring Boot 3.5、Spring Security 6、MyBatis-Plus 3.5、MySQL 8、Flyway（`V1`–`V12`）、Redis 与 Spring Kafka（Transactional Outbox）的模块化单体后端服务。项目总览、架构图、压测数据与完整部署说明见根目录 [README.md](../README.md)。
 
-## 在 IDEA 中运行
+## 本地运行（IDEA / 命令行）
 
-1. 用 IDEA 打开本目录的 `pom.xml`，项目 SDK 选 Java 17，等待 Maven 导入。
-2. 创建 MySQL 数据库 `volunteer_flow`，并为应用账号授予此库的建表、读写权限。
-3. 复制一份本地配置到 `backend/config/application-local.yml`，或者在运行配置中设置 `.env.example` 中的 `DB_*` 与 `REDIS_*` 环境变量。`application-local.yml` 已被 Git 忽略，也不会打入 JAR。
-4. 运行 `com.volunteerflow.VolunteerFlowApplication`。启动时 Flyway 自动执行 `src/main/resources/db/migration` 中的迁移。
-5. 使用 `http://localhost:8080/actuator/health/readiness` 检查应用和 MySQL；使用 `/actuator/health/dependencies` 查看 MySQL 与 Redis。
+1. 用 IntelliJ IDEA 打开本目录的 `pom.xml`，项目 SDK 选择 **Java 17**，等待 Maven 导入完成。
+2. 创建 MySQL 8 数据库 `volunteer_flow`，并为应用账号授予建表与读写权限（应用连接统一强制使用 `connectionTimeZone=UTC` 与 `UTC_TIMESTAMP(6)`）。
+3. 参考 [.env.example](.env.example) 在运行配置中设置 `DB_*`、`REDIS_*`、`JWT_SECRET`（至少 32 字节标准 Base64）与 `RATE_LIMIT_KEY_SECRET`（启用限流时至少 32 字节），或创建已被 Git 忽略且不会打入 JAR 的 `backend/config/application-local.yml`。
+4. 启动 `com.volunteerflow.VolunteerFlowApplication`（或在终端执行 `.\mvnw.cmd spring-boot:run`，默认监听 `8080`）。启动时 Flyway 自动执行 `src/main/resources/db/migration` 下的 `V1`–`V12` 迁移。
+5. 使用以下健康检查端点确认服务状态：
+   - 就绪探针：`http://localhost:8080/actuator/health/readiness`（`readinessState,db`）
+   - 依赖检查：`http://localhost:8080/actuator/health/dependencies`（`db,redis`）
+   - 事件链路：`http://localhost:8080/actuator/health/event-pipeline`（`eventPipeline`）
 
-V1—V8 已在配置的开发数据库中实际执行，包含 22 张领域表、迁移标记表和 Flyway 历史表。数据库使用逻辑引用，不创建物理外键；跨组织和引用完整性由后续 Service 事务校验。Redis 当前只完成 Lettuce、`StringRedisTemplate`、Key 命名和健康检查基础，不参与业务正确性。
+**数据存储边界**：数据库采用逻辑引用，不创建物理外键，跨组织与引用完整性由 Service 事务校验。`V12__remove_checkin_feature.sql` 已移除历史签到与考勤表及相关权限。常规 CRUD 与分页使用 MyBatis-Plus，报名抢占、候补递补与行锁（`SELECT ... FOR SHARE` / `SELECT ... FOR UPDATE`）使用明确的自定义 SQL。
 
-## 模块
+## 模块划分
 
-`auth`、`organization`、`rbac`、`activity`、`registration`、`checkin`、`notification`、`audit` 是业务模块；`infrastructure` 放置 Web、安全与持久化公共配置。阶段 2 之后的报名、签到和通知模块目前只保留数据库结构与包边界。
+代码位于 `src/main/java/com/volunteerflow/`，按业务领域划分为 8 个顶层包：
 
-## 接口约定
+| 模块 | 职责说明 |
+|---|---|
+| `auth` | 注册、登录、JWT/刷新令牌轮换、个人资料与改密（递增凭据版本使旧 JWT 立即失效） |
+| `organization` | 组织生命周期、邀请码（数据库仅存 SHA-256 摘要）与成员管理 |
+| `rbac` | 权限目录、组织级单角色分配、自定义角色与负责人保护 |
+| `activity` | 活动草稿箱/发布/变更/提前结束/到期自动归档、多岗位与两层报名问题 |
+| `registration` | 先到先得/人工审核报名、有序候补/无序候选池、限时递补邀请与名额预留 |
+| `notification` | 站内通知、Outbox 异步消费与已读管理 |
+| `audit` | 组织只读操作审计日志与安全变更快照投影 |
+| `infrastructure` | 安全鉴权、Redis 缓存与限流、Kafka/Outbox、Web 异常与可观测性配置 |
 
-- 业务 API 使用 `/api/v1` 前缀；readiness 使用 `/actuator/health/readiness`。
-- 成功响应使用 `ApiResponse`；业务错误和参数校验错误使用 `ProblemDetail`，附带 `code` 与 `requestId`。
-- 请求 ID 由 `X-Request-Id` 透传或生成，用于响应头和日志关联。
-- 注册、登录和刷新接口匿名可访问，其余业务接口默认要求 JWT Bearer 认证。
-- 访问令牌只通过响应体返回；刷新令牌只写入 `HttpOnly` Cookie，并在每次刷新时轮换。重放旧刷新令牌会撤销对应令牌家族。
-- 前端请求使用 `Authorization: Bearer <access-token>`；访问令牌失效时只允许自动刷新并重试一次。
+## 接口与安全约定
 
-## 阶段 1 API
+- 业务 API 统一使用 `/api/v1` 前缀；成功响应封装为 `ApiResponse`，业务与参数校验错误遵循 `ProblemDetail`（附带 `code` 与 `requestId`）。
+- 请求追踪 ID 通过 `X-Request-Id` 透传或生成，关联响应头与日志 MDC。
+- 注册、登录、刷新接口匿名可访问，其余业务接口默认要求 `Authorization: Bearer <access-token>`。
+- 访问令牌仅通过响应体返回；刷新令牌仅写入 `HttpOnly` Cookie 并在每次刷新时轮换，重放旧刷新令牌会撤销对应令牌家族；客户端访问令牌失效时只允许自动刷新并重试一次。
+- **Actuator 权限边界**：`metrics` 与 `prometheus` 仅允许 `PLATFORM_ADMIN` 访问（普通用户返回 `403`）。完整 REST API 清单见根目录 [README.md](../README.md#核心-api-概览)。
 
-- 认证：`POST /api/v1/auth/register`、`/login`、`/refresh`、`/logout`，以及 `GET /api/v1/auth/me`。
-- 组织：平台管理员创建/停用组织；成员查看可见组织；负责人创建或停用邀请码；用户凭邀请码幂等加入。
-- RBAC：成员单角色分配、权限目录、自定义角色创建/编辑/授权/停用/条件删除。受保护负责人角色始终拥有全部权限，且不能移除最后一名有效负责人。
-- 活动：创建和编辑草稿、添加多个岗位、发布、取消，以及成员端已发布活动列表和详情。
+## Redis 与 Kafka 边界
 
-典型手工验证顺序：登录取得访问令牌和刷新 Cookie → 创建组织并指定负责人 → 负责人创建邀请码 → 成员加入 → 创建活动与岗位 → 发布 → 成员查询活动列表和详情。邀请码原文只在创建响应中出现一次，数据库仅保存 SHA-256 摘要。
-
-## Redis 边界
-
-- Key 使用 `volunteerflow:{environment}:{module}:{business-key}`。
-- Redis 未启动不会阻止应用启动；此时依赖健康组会报告 Redis `DOWN`。
-- 活动缓存、限流、动态签到码和分布式辅助锁仍属于后续实现，不在当前基础接入范围内。
+- **Redis**：Key 统一采用 `volunteerflow:{environment}:{module}:{business-key}`。承担活动详情/报名表单缓存（Singleflight + 3s 超时降级防击穿 + 空值占位防穿透）以及 Redis+Lua 两级令牌桶限流（含注册接口限流、登录 IP 超限短路防连坐与本地登录降级）。Redis **不作为业务最终正确性的唯一保证**，未启动不会阻止应用启动（此时依赖健康组报告 `DOWN`）。
+- **Kafka + Transactional Outbox**：异步承载活动与报名通知事件，不进入报名主事务。业务事务内写入 `outbox_event` 表，后台按 `messageKey` 分波保序投递，配合幂等消费与补偿任务。Kafka 未启动不阻塞 `readiness` 就绪探针，事件链路状态通过 `/actuator/health/event-pipeline` 独立观测。
 
 ## 首个平台管理员
 
-首次部署可以同时设置 `.env.example` 中全部五个 `BOOTSTRAP_ADMIN_*` 变量。系统仅在数据库尚无平台管理员时创建一次；五项全部留空会跳过，只配置部分字段会拒绝启动。管理员密码必须通过环境变量或已被 Git 忽略的本地配置提供，公开注册接口不会创建平台管理员。
+首次部署可同时设置 `.env.example` 中全部 5 项 `BOOTSTRAP_ADMIN_*` 变量。系统仅在数据库尚无平台管理员时创建一次；五项全部留空会跳过，仅配置部分字段会拒绝启动。管理员密码必须通过环境变量或已被 Git 忽略的本地配置提供，公开注册接口不会创建平台管理员。
 
-## 验证
+## 测试与验证
 
-推荐在 `backend` 目录执行 `.\\mvnw.cmd clean verify`。Maven Wrapper 固定使用 Maven 3.9.12，并从 HTTPS Maven Central 下载 Maven；项目不覆盖你的全局 Maven settings。
+Maven Wrapper 固定使用 Maven 3.9.12，从 HTTPS Maven Central 下载且不覆盖全局 Maven settings。
 
-连接本地配置中的 VM MySQL 执行阶段 1 完整事务验收：`.\\mvnw.cmd -Dtest=Stage1VmAcceptanceIT test`。该测试创建临时用户、组织、邀请码和多岗位活动，完成发布与成员查询后由测试事务自动回滚；默认测试套件不会自动执行这个 `*IT` 文件。
+```powershell
+# 默认构建与单元测试（无 Docker 依赖）
+.\mvnw.cmd clean verify
+
+# 可选：Kafka / Outbox Testcontainers 集成测试（需要 Docker，运行 Stage5Kafka*IntegrationTest）
+.\mvnw.cmd -Pstage5-integration verify
+
+# 可选：本地 VM 数据库事务验收（如 Stage1VmAcceptanceIT、Stage2VmAcceptanceIT，默认套件不自动执行 *IT）
+.\mvnw.cmd -Dtest=Stage1VmAcceptanceIT test
+```
