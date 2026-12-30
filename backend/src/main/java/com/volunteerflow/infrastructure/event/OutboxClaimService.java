@@ -4,6 +4,7 @@ import java.time.*;
 import java.util.List;
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -18,7 +19,7 @@ public class OutboxClaimService {
     this.outbox = outbox; this.properties = properties; this.clock = clock;
   }
 
-  @Transactional(propagation = Propagation.REQUIRES_NEW)
+  @Transactional(propagation = Propagation.REQUIRES_NEW, isolation = Isolation.READ_COMMITTED)
   public List<OutboxEvent> claimBatch(String workerId) {
     if (workerId == null || workerId.isBlank() || workerId.length() > 128) {
       throw new IllegalArgumentException("Invalid outbox lease owner");

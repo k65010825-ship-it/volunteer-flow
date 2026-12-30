@@ -50,6 +50,7 @@ class Stage5PersistenceContractTest {
     BoundSql batch = bound(OUTBOX, "markPublishedBatch", params);
     assertThat(sql(batch))
         .contains(
+            "FORCE INDEX (PRIMARY)",
             "status='PUBLISHED'",
             "CASE id WHEN ? THEN ? WHEN ? THEN ? END",
             "WHERE status='PROCESSING' AND locked_by=?",
@@ -85,7 +86,7 @@ class Stage5PersistenceContractTest {
         + "ORDER BY locked_until, id LIMIT ? FOR UPDATE SKIP LOCKED");
     assertThat(bindings(expired)).containsExactly("now", "limit");
     assertThat(sql(bound(OUTBOX, "claim", parameters())))
-        .contains("status='PROCESSING'", "locked_by=?", "locked_until=?",
+        .contains("FORCE INDEX (PRIMARY)", "status='PROCESSING'", "locked_by=?", "locked_until=?",
             "WHERE id IN ( ? , ? )", "next_retry_at<=?", "locked_until<=?");
     Map<String, Object> empty = parameters();
     empty.put("ids", List.of());

@@ -24,6 +24,8 @@ class OutboxClaimServiceTest {
     assertThat(f.rows.get(1L).getLockedUntil()).isEqualTo(f.now().plusSeconds(60));
     assertThat(f.rows.get(5L).getStatus()).isEqualTo("PENDING");
     assertThat(f.transactions.commits).isEqualTo(1);
+    assertThat(f.transactions.lastIsolationLevel)
+        .isEqualTo(TransactionDefinition.ISOLATION_READ_COMMITTED);
   }
 
   @Test
@@ -61,6 +63,19 @@ class OutboxClaimServiceTest {
     assertThat(f.rows.keySet()).containsExactly(3L, 4L, 5L, 6L);
     assertThat(retention.purgeBatch()).isEqualTo(2);
     assertThat(f.rows.keySet()).containsExactly(5L, 6L);
+  }
+
+  @Test
+  void retentionServiceRunsUnderReadCommitted() {
+    RelayFixture f = new RelayFixture();
+    f.properties.setRetentionBatchSize(2);
+    f.row(1, "PUBLISHED").setPublishedAt(f.now().minusDays(8));
+    OutboxRetentionService retention =
+        f.advised(new OutboxRetentionService(f.mapper, f.properties, f.clock));
+    assertThat(retention.purgeBatch()).isEqualTo(1);
+    assertThat(f.transactions.commits).isEqualTo(1);
+    assertThat(f.transactions.lastIsolationLevel)
+        .isEqualTo(TransactionDefinition.ISOLATION_READ_COMMITTED);
   }
 }
 
@@ -164,8 +179,9 @@ class RelayFixture {
   }
   static class TestTransactions extends AbstractPlatformTransactionManager {
     int commits;
+    int lastIsolationLevel = TransactionDefinition.ISOLATION_DEFAULT;
     protected Object doGetTransaction() { return new Object(); }
-    protected void doBegin(Object t, TransactionDefinition d) {}
+    protected void doBegin(Object t, TransactionDefinition d) { lastIsolationLevel = d.getIsolationLevel(); }
     protected void doCommit(DefaultTransactionStatus s) { commits++; }
     protected void doRollback(DefaultTransactionStatus s) {}
   }

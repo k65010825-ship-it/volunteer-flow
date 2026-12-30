@@ -55,7 +55,7 @@ public interface OutboxEventMapper extends BaseMapper<OutboxEvent> {
 
   @Update("""
       <script>
-      UPDATE outbox_event SET status='PROCESSING', locked_by=#{workerId}, locked_until=#{lockedUntil}
+      UPDATE outbox_event FORCE INDEX (PRIMARY) SET status='PROCESSING', locked_by=#{workerId}, locked_until=#{lockedUntil}
       WHERE
       <choose>
         <when test="ids != null and !ids.isEmpty()">
@@ -82,7 +82,7 @@ public interface OutboxEventMapper extends BaseMapper<OutboxEvent> {
 
   @Update("""
       <script>
-      UPDATE outbox_event
+      UPDATE outbox_event FORCE INDEX (PRIMARY)
       SET status='PUBLISHED',
           published_partition = <choose>
             <when test="receipts != null and !receipts.isEmpty()">
