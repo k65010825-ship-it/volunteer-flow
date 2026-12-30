@@ -151,7 +151,7 @@ flowchart TD
 
 ## 真实环境压测亮点
 
-压测在隔离的真实 **MySQL 8**（`volunteer_flow_bench_before` / `volunteer_flow_bench_after`）与 **Redis**（`DB 3` / `DB 4`）环境中完成，压测前后原库 `volunteer_flow` 快照零改动（26 张表 / 约 275 行 / 112 个用户），对比基线 `9f5fd85` 与优化后版本：
+压测在隔离的真实 **MySQL 8**（`volunteer_flow_bench_*`）、**Redis**（`DB 3` / `DB 4`）与临时单节点 KRaft **Kafka 3.9.1**（`192.168.40.144:19092`，3 分区/Topic，测完即删）环境中完成，压测前后原库 `volunteer_flow` 快照零改动（26 张表 / 约 275 行 / 112 个用户），对比基线 `9f5fd85` 与优化后版本：
 
 | 测试场景 | 关键指标 | 优化前 (`9f5fd85`) | 优化后 | 提升 / 效果 |
 |---|---|---:|---:|---|
@@ -161,9 +161,13 @@ flowchart TD
 | **非法 ID 缓存穿透**<br />（200 次不存在 ID，并发 20） | 总耗时 / P50 / 回源 | `409 ms` / `38.62 ms` / `200 次` | **`284 ms`** / **`18.91 ms`** / **`1 次`** | 耗时 **`-30.5%`**、P50 **`-51.0%`**，非法 ID 回源 **`-99.5%`** |
 | **两级令牌桶限流与安全加固**<br />（Redis+Lua / RBAC） | 跨窗口突发 / 键污染 / 鉴权 | 放行 `10` / 键 `6→7` / 普通用户 `/metrics` `200` | 放行 **`6`** / 键 **`5→5`** / 普通用户 **`403`** | 突发 **`-40%`**；注册 15 连发放行 `5` 拒 `10×429`；登录 IP 短路防连坐；Actuator 收敛至 `PLATFORM_ADMIN` |
 | **Outbox 批处理与 UTC 对齐**<br />（真实 MySQL 8 SQL） | 500 条写入 / 100 条回写 | `1,079 ms` / `267 ms` | **`331 ms`** / **`105 ms`** | `insertBatch` **`3.26×`**、`CASE WHEN` **`2.54×`**（中位数 `2.88×`）；统一 `connectionTimeZone=UTC` 与 `UTC_TIMESTAMP(6)` |
+| **Kafka 多活动报名全链路**<br />（K1：4 活动×50 人，200 并发） | HTTP / Relay Span / E2E Span | `9,811 ms` / `12.42/s` / `16,636 ms` | **`6,078 ms`** / **`29.48/s`** / **`9,485 ms`** | HTTP **`-38.0%`**、Relay **`2.37×`**、`Com_update` **`-61.0%`**；修复压测发现的 Outbox InnoDB 死锁（`READ_COMMITTED` + `FORCE INDEX (PRIMARY)`）后 **0×5xx** |
+| **Kafka 突发积压排空**<br />（K2：10 活动变更，500 条/10 Key） | Relay Wall / Span 吞吐 / `Com_update` | `24,311 ms` / `28.39/s` / `515.67` | **`7,696 ms`** / **`81.78/s`** / **`20`** | Relay **`3.16×`**（Span **`2.88×`**）、Actuator 实测 5 批×100 条 **`92.4/s`**、`Com_update` **`-96.1%`**、100% 单分区保序 |
+| **Kafka 单 Key 扇出与保序**<br />（K3：单活动 200 人变更） | HTTP 写入 / Relay Span / `Com_update` | `1,073 ms` / `29.62/s` / `203` | **`304 ms`** / **`44.34/s`** / **`5`** | HTTP **`3.53×`**、Relay **`1.50×`**、`Com_update` **`-97.5%`**；单 Key 单分区且 offset 严格递增 |
+| **Kafka 幂等 / DLT / 断连恢复**<br />（K4–K6：重放 / 畸形 / 停机） | 去重 / 死信隔离 / 零重启恢复 | — | **`+50` 去重** / **`+1` 入 DLT** / **`6.69s` 恢复** | 停机期间 `readiness=200 UP`、10/10 报名 `201`、`event-pipeline=503 DOWN`；重启后自动 `PUBLISHED` + `consumed=10` + `notification=10`、`totalLag=0` |
 
 > [!NOTE]
-> **压测边界说明**：本次压测期间虚拟机 Kafka `9092` 端口未启动，因此 Outbox 仅实测了真实 MySQL 8 批处理 SQL 与 UTC 时区一致性（另通过单测验证了 `KafkaProducer` 超时约束与按 `messageKey` 分波保序投递），**不宣称已实测 Kafka 端到端吞吐**。此外，JWT 鉴权与组织成员关系刻意直查 MySQL 以保证改密/撤权即时生效，避免缓存延迟引发跨组织越权。完整数据、误差说明与复现脚本见[真实 MySQL + Redis 对比压测报告](docs/reports/2026-12-28-real-mysql-redis-benchmark.md)。
+> **压测边界说明**：两轮压测分别在隔离的真实 MySQL 8 + Redis 与临时单节点 KRaft `apache/kafka:3.9.1` 容器中完成，**验证了真实端到端 Kafka 吞吐、分波保序、重复幂等、畸形入 `.DLT` 与 `docker stop/start` 故障恢复**，并在 K1 首次压测中抓出并修复了 `OutboxClaimService` 的真实 InnoDB 死锁（`876/876` 单测与全量 K1–K6 复测通过）。但单节点 KRaft 容器不等同生产多 Broker HA 集群，`deploy/stage5/` 针对原恢复库的正式维护窗口验收仍为独立门禁；此外 JWT 鉴权与组织成员关系刻意直查 MySQL 以保证改密/撤权即时生效。完整数据、死锁复盘与复现脚本见[真实 MySQL + Redis 对比压测报告](docs/reports/2026-12-28-real-mysql-redis-benchmark.md)和[真实 Kafka 端到端压测与容错验证报告](docs/reports/2026-12-30-real-kafka-e2e-benchmark.md)。
 
 ## 系统架构与技术栈
 
@@ -373,7 +377,7 @@ VolunteerFlow/
 │  ├─ stage4d/             # 阶段 4D 部署与压测编排
 │  └─ stage5/              # 阶段 5 Kafka / Outbox 静态验收工具链
 ├─ loadtest/
-│  ├─ real-benchmark/      # 隔离真实 MySQL + Redis Before/After 对比压测脚本
+│  ├─ real-benchmark/      # 隔离真实 MySQL/Redis 与 Kafka 端到端 Before/After 对比压测脚本
 │  └─ stage4d/             # k6 压测场景与公共脚本
 ├─ docs/
 │  ├─ design/              # 界面设计素材
@@ -421,6 +425,7 @@ VolunteerFlow/
 
 | 文档 | 说明 |
 |---|---|
+| [2026-12-30-real-kafka-e2e-benchmark.md](docs/reports/2026-12-30-real-kafka-e2e-benchmark.md) | 真实 Kafka 3.9.1 端到端对比压测、死锁修复与容错验证报告 |
 | [2026-12-28-real-mysql-redis-benchmark.md](docs/reports/2026-12-28-real-mysql-redis-benchmark.md) | 真实 MySQL 8 + Redis 隔离对比压测报告（Before vs After） |
 | [2026-10-24-account-drafts-live-acceptance.md](docs/reports/2026-10-24-account-drafts-live-acceptance.md) | 个人账号与草稿管理实机验收报告 |
 | [2026-10-24-original-db-upgrade-offline-reliability.md](docs/reports/2026-10-24-original-db-upgrade-offline-reliability.md) | 原库升级与离线可靠性验证报告 |
