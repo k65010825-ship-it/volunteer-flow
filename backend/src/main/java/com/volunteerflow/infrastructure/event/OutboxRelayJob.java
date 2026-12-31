@@ -44,9 +44,10 @@ public class OutboxRelayJob {
     try {
       for (int batch = 0; batch < MAX_DRAIN_BATCHES; batch++) {
         // Fresh owner on every claim prevents same-process ABA after lease recovery.
-        int published = relay.publishBatch(UUID.randomUUID().toString());
-        total += published;
-        if (published < batchSize) {
+        OutboxRelayService.BatchResult result =
+            relay.publishBatchDetailed(UUID.randomUUID().toString());
+        total += result.published();
+        if (result.claimed() < batchSize || result.published() == 0) {
           break;
         }
       }

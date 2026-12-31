@@ -47,11 +47,20 @@ public class KafkaNotificationListener {
           record.partition(),
           record.offset(),
           failure.getClass().getSimpleName());
-      throw new ProcessingFailure("INVALID_EVENT_CONTRACT");
+      throw new NonRetryableProcessingFailure("INVALID_EVENT_CONTRACT");
     }
     try {
       var result = handler.handle(event);
       metrics.consumed(result == NotificationEventHandler.ProcessingResult.DUPLICATE);
+    } catch (IllegalArgumentException invalidContract) {
+      log.warn(
+          "Notification event contract invalid; eventId={} eventType={} topic={} partition={} offset={} category=INVALID_EVENT_CONTRACT",
+          event.eventId(),
+          event.eventType(),
+          record.topic(),
+          record.partition(),
+          record.offset());
+      throw new NonRetryableProcessingFailure("INVALID_EVENT_CONTRACT");
     } catch (RuntimeException failure) {
       SQLException sql = findSqlException(failure);
       if (sql != null) {
@@ -91,9 +100,16 @@ public class KafkaNotificationListener {
   }
 
   /** Safe, stackless boundary: no raw exception/cause can enter framework logs or headers. */
-  static final class ProcessingFailure extends RuntimeException {
+  static class ProcessingFailure extends RuntimeException {
     ProcessingFailure(String category) {
       super(category, null, false, false);
+    }
+  }
+
+  /** Permanent contract failure routed immediately to DLT without consuming partition backoff. */
+  static final class NonRetryableProcessingFailure extends ProcessingFailure {
+    NonRetryableProcessingFailure(String category) {
+      super(category);
     }
   }
 }

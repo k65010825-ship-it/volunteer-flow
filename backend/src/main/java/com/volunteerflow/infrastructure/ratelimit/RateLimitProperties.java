@@ -12,14 +12,37 @@ public record RateLimitProperties(
     String keySecret,
     LoginPolicies login,
     Policy register,
+    Policy refresh,
     Policy registration,
     Policy registrationActivity,
     Policy promotionResponse,
     LocalLogin localLogin) {
 
   private static final Policy DEFAULT_REGISTER = new Policy(5, Duration.ofMinutes(5));
+  private static final Policy DEFAULT_REFRESH = new Policy(30, Duration.ofMinutes(1));
   private static final Policy DEFAULT_REGISTRATION_ACTIVITY =
       new Policy(200, Duration.ofSeconds(1), 200);
+
+  public RateLimitProperties(
+      boolean enabled,
+      String keySecret,
+      LoginPolicies login,
+      Policy register,
+      Policy registration,
+      Policy registrationActivity,
+      Policy promotionResponse,
+      LocalLogin localLogin) {
+    this(
+        enabled,
+        keySecret,
+        login,
+        register,
+        DEFAULT_REFRESH,
+        registration,
+        registrationActivity,
+        promotionResponse,
+        localLogin);
+  }
 
   public RateLimitProperties(
       boolean enabled,
@@ -34,6 +57,7 @@ public record RateLimitProperties(
         keySecret,
         login,
         DEFAULT_REGISTER,
+        DEFAULT_REFRESH,
         registration,
         registrationActivity,
         promotionResponse,
@@ -52,6 +76,7 @@ public record RateLimitProperties(
         keySecret,
         login,
         DEFAULT_REGISTER,
+        DEFAULT_REFRESH,
         registration,
         DEFAULT_REGISTRATION_ACTIVITY,
         promotionResponse,
@@ -63,6 +88,7 @@ public record RateLimitProperties(
     keySecret = keySecret == null ? "" : keySecret;
     login = Objects.requireNonNull(login, "login must not be null");
     register = register == null ? DEFAULT_REGISTER : register;
+    refresh = refresh == null ? DEFAULT_REFRESH : refresh;
     registration = Objects.requireNonNull(registration, "registration must not be null");
     registrationActivity =
         registrationActivity == null ? DEFAULT_REGISTRATION_ACTIVITY : registrationActivity;
@@ -75,11 +101,11 @@ public record RateLimitProperties(
     }
     int largestLocalLimit =
         Math.max(
-            register.effectiveCapacity(),
+            Math.max(register.effectiveCapacity(), refresh.effectiveCapacity()),
             Math.max(login.ip().effectiveCapacity(), login.username().effectiveCapacity()));
     if (localLogin.maxEntries() < largestLocalLimit) {
       throw new IllegalArgumentException(
-          "localLogin.maxEntries must cover the login and register limits");
+          "localLogin.maxEntries must cover the login, register, and refresh limits");
     }
   }
 

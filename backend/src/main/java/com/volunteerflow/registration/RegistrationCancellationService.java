@@ -111,6 +111,8 @@ public class RegistrationCancellationService {
       released = true;
       offer.setStatus("CANCELED");
       offer.setRespondedAt(now);
+      offer.setLockedBy(null);
+      offer.setLockedUntil(null);
       if (offers.updateById(offer) != 1) {
         throw conflict("PROMOTION_OFFER_CONFLICT", "Invitation changed concurrently");
       }

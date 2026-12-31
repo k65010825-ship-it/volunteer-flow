@@ -30,6 +30,28 @@ public class OutboxStateService {
   }
 
   public boolean markRetry(OutboxEvent row, String owner) {
+    return markRetryAt(row, owner, computeNextRetryAt(row));
+  }
+
+  public boolean markRetryAt(OutboxEvent row, String owner, LocalDateTime nextRetryAt) {
+    int previous = row.getRetryCount() == null ? 0 : Math.max(0, row.getRetryCount());
+    return outbox.markRetry(
+            row.getId(),
+            owner,
+            previous == Integer.MAX_VALUE ? previous : previous + 1,
+            nextRetryAt,
+            "BROKER_PUBLISH_FAILED")
+        == 1;
+  }
+
+  public boolean markDeferredRetryAt(OutboxEvent row, String owner, LocalDateTime nextRetryAt) {
+    // Keep retryCount untouched for events deferred solely behind a failed earlier same-key event.
+    int previous = row.getRetryCount() == null ? 0 : Math.max(0, row.getRetryCount());
+    return outbox.markRetry(row.getId(), owner, previous, nextRetryAt, "BROKER_PUBLISH_FAILED")
+        == 1;
+  }
+
+  public LocalDateTime computeNextRetryAt(OutboxEvent row) {
     int previous = row.getRetryCount() == null ? 0 : Math.max(0, row.getRetryCount());
     long cap = properties.getRetryInitial().toMillis();
     long max = properties.getRetryMax().toMillis();
@@ -39,8 +61,7 @@ public class OutboxStateService {
     cap = Math.min(cap, max);
     long lower = Math.max(1, cap - cap / 5);
     long delay = ThreadLocalRandom.current().nextLong(lower, cap + 1);
-    return outbox.markRetry(row.getId(), owner, previous == Integer.MAX_VALUE ? previous : previous + 1,
-        now().plusNanos(delay * 1_000_000), "BROKER_PUBLISH_FAILED") == 1;
+    return now().plusNanos(delay * 1_000_000);
   }
 
   public boolean markDead(OutboxEvent row, String owner) {

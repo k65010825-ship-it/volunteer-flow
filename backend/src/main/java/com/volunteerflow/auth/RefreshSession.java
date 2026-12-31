@@ -15,10 +15,12 @@ public class RefreshSession {
   private Long id;
 
   private Long userId;
+  private Long familyId;
   private String tokenHash;
   private String deviceName;
   private LocalDateTime expiresAt;
   private LocalDateTime lastUsedAt;
+  private LocalDateTime replacedAt;
   private LocalDateTime revokedAt;
   private LocalDateTime createTime;
   private LocalDateTime updateTime;

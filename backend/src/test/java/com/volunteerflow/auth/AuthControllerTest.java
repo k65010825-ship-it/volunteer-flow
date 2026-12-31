@@ -229,6 +229,11 @@ class AuthControllerTest {
     mockMvc
         .perform(
             post("/api/v1/auth/refresh")
+                .with(
+                    servletRequest -> {
+                      servletRequest.setRemoteAddr("203.0.113.10");
+                      return servletRequest;
+                    })
                 .cookie(new jakarta.servlet.http.Cookie("refresh_token", "old-refresh"))
                 .header("User-Agent", "JUnit"))
         .andExpect(status().isOk())
@@ -238,6 +243,27 @@ class AuthControllerTest {
                 .string(
                     "Set-Cookie",
                     org.hamcrest.Matchers.containsString("refresh_token=new-refresh")));
+    var order = inOrder(rateLimits, authService);
+    order.verify(rateLimits).checkRefresh("203.0.113.10");
+    order.verify(authService).refresh("old-refresh", "JUnit");
+  }
+
+  @Test
+  void rejectedRefreshDoesNotCallAuthenticationService() throws Exception {
+    doThrow(new RateLimitExceededException(15)).when(rateLimits).checkRefresh("203.0.113.11");
+
+    mockMvc
+        .perform(
+            post("/api/v1/auth/refresh")
+                .with(
+                    servletRequest -> {
+                      servletRequest.setRemoteAddr("203.0.113.11");
+                      return servletRequest;
+                    })
+                .cookie(new jakarta.servlet.http.Cookie("refresh_token", "old-refresh")))
+        .andExpect(status().isTooManyRequests());
+
+    verifyNoInteractions(authService);
   }
 
   @Test

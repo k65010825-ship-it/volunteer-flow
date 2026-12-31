@@ -43,6 +43,7 @@ volunteerflow:
     consumer-retry-initial: ${KAFKA_CONSUMER_RETRY_INITIAL:1s}
     consumer-retry-max: ${KAFKA_CONSUMER_RETRY_MAX:5s}
     consumer-retry-attempts: ${KAFKA_CONSUMER_RETRY_ATTEMPTS:3}
+    consumer-concurrency: ${KAFKA_CONSUMER_CONCURRENCY:3}
     retention: ${OUTBOX_RETENTION:7d}
     retention-interval: ${OUTBOX_RETENTION_INTERVAL:1h}
     retention-batch-size: ${OUTBOX_RETENTION_BATCH_SIZE:100}
@@ -52,6 +53,9 @@ volunteerflow:
     register:
       limit: ${RATE_LIMIT_REGISTER_IP_LIMIT:5}
       window: ${RATE_LIMIT_REGISTER_IP_WINDOW:5m}
+    refresh:
+      limit: ${RATE_LIMIT_REFRESH_IP_LIMIT:30}
+      window: ${RATE_LIMIT_REFRESH_IP_WINDOW:1m}
     login:
       ip:
         limit: ${RATE_LIMIT_LOGIN_IP_LIMIT:20}
@@ -93,6 +97,7 @@ volunteerflow:
     promotion-expiry:
       scan-delay: ${PROMOTION_EXPIRY_SCAN_DELAY:30s}
       batch-size: ${PROMOTION_EXPIRY_BATCH_SIZE:100}
+      lease: ${PROMOTION_EXPIRY_LEASE:60s}
   redis:
     environment: ${APP_ENV:local}
   bootstrap-admin:
@@ -116,6 +121,8 @@ mybatis-plus:
     banner: false
 
 management:
+  server:
+    port: ${MANAGEMENT_SERVER_PORT:}
   endpoints:
     web:
       exposure:

@@ -205,6 +205,8 @@ public class PromotionService {
     if (accepted) ActivityRegistrationPolicyService.requireActivityOpenForConfirmation(activity, now);
     offer.setStatus(accepted ? "ACCEPTED" : "DECLINED");
     offer.setRespondedAt(now);
+    offer.setLockedBy(null);
+    offer.setLockedUntil(null);
     cycle.setStatus(accepted ? "CONFIRMED" : "PROMOTION_DECLINED");
     if (offers.updateById(offer) != 1 || cycles.updateById(cycle) != 1) {
       throw conflict("PROMOTION_OFFER_CONFLICT", "Invitation changed concurrently");

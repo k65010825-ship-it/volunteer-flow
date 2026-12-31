@@ -201,7 +201,8 @@ class Driver:
         require(path.startswith("/api/v1/") or path.startswith("/actuator/"), "Invalid endpoint")
         if path.startswith('/actuator/metrics') and token is None:
             token = self.state['users'][0]['token']
-        lines = ['url = ' + json.dumps('http://localhost:8080' + path), 'silent', 'show-error', 'fail',
+        port = '8081' if path.startswith('/actuator/') else '8080'
+        lines = ['url = ' + json.dumps(f'http://localhost:{port}' + path), 'silent', 'show-error', 'fail',
                  'max-time = 15', 'connect-timeout = 5']
         if token:
             lines.append('header = ' + json.dumps('Authorization: Bearer ' + token))

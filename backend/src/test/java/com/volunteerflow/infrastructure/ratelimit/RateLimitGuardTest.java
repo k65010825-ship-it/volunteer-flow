@@ -116,6 +116,21 @@ class RateLimitGuardTest {
   }
 
   @Test
+  void refreshChecksIpBucketAndFallsBackLocallyWhenStoreUnavailable() {
+    RateLimitProperties properties = properties(true);
+    String ipHash = hasher.hash("refresh-ip", "198.51.100.8");
+    when(store.evaluate("refresh-ip", ipHash, properties.refresh()))
+        .thenThrow(new RateLimitStoreUnavailableException());
+    when(local.evaluate("refresh-ip", ipHash, properties.refresh()))
+        .thenReturn(new RateLimitDecision(false, 12));
+
+    assertThatThrownBy(() -> guard(properties).checkRefresh("198.51.100.8"))
+        .isInstanceOf(RateLimitExceededException.class)
+        .extracting("retryAfterSeconds")
+        .isEqualTo(12L);
+  }
+
+  @Test
   void loginRejectsWhenEitherDecisionRejects() {
     RateLimitProperties properties = properties(true);
     when(store.evaluate(any(), any(), any()))

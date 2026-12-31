@@ -56,6 +56,25 @@ public final class RateLimitGuard {
     rejectIfNecessary(decision);
   }
 
+  public void checkRefresh(String clientAddress) {
+    if (!properties.enabled()) {
+      return;
+    }
+    String ipHash = hasher.hash("refresh-ip", clientAddress);
+    RateLimitDecision decision;
+    try {
+      decision = store.evaluate("refresh-ip", ipHash, properties.refresh());
+      recordDecision("refresh-ip", "subject", decision);
+    } catch (RateLimitStoreUnavailableException exception) {
+      log.warn(
+          "Rate-limit store unavailable; using bounded local refresh fallback; failureType={}",
+          failureType(exception));
+      decision = localLogin.evaluate("refresh-ip", ipHash, properties.refresh());
+      metrics.recordRateLimit("refresh-ip", "subject", decision.allowed() ? "fallback" : "rejected");
+    }
+    rejectIfNecessary(decision);
+  }
+
   public void checkLogin(String clientAddress, String username) {
     if (!properties.enabled()) {
       return;

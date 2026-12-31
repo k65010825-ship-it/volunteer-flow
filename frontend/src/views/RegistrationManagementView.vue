@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { isAxiosError } from "axios";
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
+import { formatApiDateTime } from "../utils/datetime";
 import {
   createPromotionOffer,
   getRegistrationForm,
@@ -237,7 +238,7 @@ onBeforeUnmount(() => {
           registrationStatusLabel[item.status]
         }}</span>
         <p>
-          报名时间：{{ item.submittedAt.replace("T", " ") }} · 第
+          报名时间：{{ formatApiDateTime(item.submittedAt) }} · 第
           {{ item.cycleNumber }} 次报名
         </p>
         <p v-if="item.waitlistSequence !== null">
@@ -256,7 +257,7 @@ onBeforeUnmount(() => {
         <p v-if="item.reviewReason">审核原因：{{ item.reviewReason }}</p>
         <p v-if="item.offer">
           递补邀请：{{ item.offer.status }} · 截止
-          {{ item.offer.expiresAt.replace("T", " ") }}
+          {{ formatApiDateTime(item.offer.expiresAt) }}
         </p>
         <div
           v-if="item.status === 'PENDING_REVIEW' || canPromote(item)"

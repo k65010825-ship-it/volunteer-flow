@@ -85,7 +85,7 @@ class PromotionExpiryConfigurationTest {
   @TestConfiguration(proxyBeanMethods = false)
   @EnableScheduling
   @EnableConfigurationProperties(PromotionExpiryProperties.class)
-  @Import(PromotionExpiryJob.class)
+  @Import({PromotionExpiryClaimService.class, PromotionExpiryJob.class})
   static class SchedulingConfiguration {
     @Bean
     PromotionOfferMapper promotionOfferMapper() {

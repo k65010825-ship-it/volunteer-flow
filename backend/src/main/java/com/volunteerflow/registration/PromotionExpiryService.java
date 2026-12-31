@@ -87,6 +87,8 @@ public class PromotionExpiryService {
     }
     offer.setStatus("EXPIRED");
     offer.setRespondedAt(now);
+    offer.setLockedBy(null);
+    offer.setLockedUntil(null);
     cycle.setStatus("PROMOTION_EXPIRED");
     if (offers.updateById(offer) != 1 || cycles.updateById(cycle) != 1) {
       throw PromotionService.conflict(

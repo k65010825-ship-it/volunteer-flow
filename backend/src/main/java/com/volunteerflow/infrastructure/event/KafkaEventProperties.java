@@ -22,6 +22,7 @@ public class KafkaEventProperties {
   private Duration consumerRetryInitial = Duration.ofSeconds(1);
   private Duration consumerRetryMax = Duration.ofSeconds(5);
   private int consumerRetryAttempts = 3;
+  private int consumerConcurrency = 1;
   private Duration retention = Duration.ofDays(7);
   private Duration retentionInterval = Duration.ofHours(1);
   private int retentionBatchSize = 100;
@@ -46,6 +47,7 @@ public class KafkaEventProperties {
     }
     if (batchSize < 1 || batchSize > 10000 || retentionBatchSize < 1 || retentionBatchSize > 10000
         || consumerRetryAttempts < 0 || consumerRetryAttempts > 20
+        || consumerConcurrency < 1 || consumerConcurrency > 32
         || consumerRetryInitial.compareTo(consumerRetryMax) > 0
         || retryInitial.compareTo(retryMax) > 0 || lease.compareTo(sendTimeout.multipliedBy(2)) <= 0
         || sendTimeout.toMillis() > Integer.MAX_VALUE

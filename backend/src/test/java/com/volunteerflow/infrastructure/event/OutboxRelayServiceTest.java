@@ -163,6 +163,7 @@ class OutboxRelayServiceTest {
     f.properties.setSendTimeout(Duration.ofMillis(20));
     OutboxEvent first = f.row(1, "PENDING");
     OutboxEvent second = f.row(2, "PENDING");
+    OutboxEvent third = f.row(3, "PENDING");
     AtomicInteger calls = new AtomicInteger();
 
     int published = relay((t, k, j) -> {
@@ -174,6 +175,26 @@ class OutboxRelayServiceTest {
     assertThat(calls.get()).isEqualTo(1);
     assertThat(first.getStatus()).isEqualTo("RETRY");
     assertThat(second.getStatus()).isEqualTo("RETRY");
+    assertThat(third.getStatus()).isEqualTo("RETRY");
+    assertThat(first.getRetryCount()).isEqualTo(1);
+    assertThat(second.getRetryCount()).isZero();
+    assertThat(third.getRetryCount()).isZero();
+    assertThat(first.getNextRetryAt()).isBefore(second.getNextRetryAt());
+    assertThat(second.getNextRetryAt()).isBefore(third.getNextRetryAt());
+  }
+
+  @Test
+  void relayJobDrainsFullClaimedBatchEvenWithDeadRowAndStopsOnZeroPublished() {
+    OutboxRelayService mockRelay = org.mockito.Mockito.mock(OutboxRelayService.class);
+    org.mockito.Mockito.when(mockRelay.publishBatchDetailed(org.mockito.ArgumentMatchers.anyString()))
+        .thenReturn(
+            new OutboxRelayService.BatchResult(10, 9),
+            new OutboxRelayService.BatchResult(10, 0),
+            new OutboxRelayService.BatchResult(10, 10));
+    OutboxRelayJob job = new OutboxRelayJob(mockRelay, 10);
+    assertThat(job.publishBatch()).isEqualTo(9);
+    org.mockito.Mockito.verify(mockRelay, org.mockito.Mockito.times(2))
+        .publishBatchDetailed(org.mockito.ArgumentMatchers.anyString());
   }
 
   private KafkaEventGateway success() { return (t, k, j) -> CompletableFuture.completedFuture(new KafkaPublishReceipt(3, 42)); }

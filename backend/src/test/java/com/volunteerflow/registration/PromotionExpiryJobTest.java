@@ -87,11 +87,15 @@ class PromotionExpiryJobTest {
 
   @Test
   void expiresAtExactDeadlineOnceAndAdvancesFirstComeQueueAfterAudit() {
+    offer.setLockedBy("worker-1");
+    offer.setLockedUntil(now.plusSeconds(60));
     assertThat(service.expireOne(300L)).isTrue();
     assertThat(service.expireOne(300L)).isFalse();
     assertThat(notifications.commands()).hasSize(1);
     assertThat(offer.getStatus()).isEqualTo("EXPIRED");
     assertThat(offer.getRespondedAt()).isEqualTo(now);
+    assertThat(offer.getLockedBy()).isNull();
+    assertThat(offer.getLockedUntil()).isNull();
     assertThat(cycle.getStatus()).isEqualTo("PROMOTION_EXPIRED");
     var order = inOrder(members, policies, cycles, offers, audit, promotions);
     order.verify(members).selectMemberForUpdateAnyStatus(7L, 10L);
@@ -273,7 +277,9 @@ class PromotionExpiryJobTest {
     PromotionExpiryService worker = mock(PromotionExpiryService.class);
     PromotionExpiryProperties properties = new PromotionExpiryProperties();
     properties.setBatchSize(2);
-    when(offers.selectExpiredIds(now, 2)).thenReturn(List.of(300L, 301L));
+    when(offers.selectClaimableExpiredIdsForUpdate(now, 2)).thenReturn(List.of(300L, 301L));
+    when(offers.claimExpired(eq(List.of(300L, 301L)), anyString(), eq(now.plusSeconds(60)), eq(now)))
+        .thenReturn(2);
     when(worker.expireOne(300L)).thenReturn(true);
     when(worker.expireOne(301L)).thenReturn(false);
     PromotionExpiryJob job = new PromotionExpiryJob(offers, worker, properties);
@@ -285,7 +291,9 @@ class PromotionExpiryJobTest {
   @Test
   void itemFailureDoesNotPreventRemainingItems() {
     PromotionExpiryService worker = mock(PromotionExpiryService.class);
-    when(offers.selectExpiredIds(now, 100)).thenReturn(List.of(300L, 301L, 302L));
+    when(offers.selectClaimableExpiredIdsForUpdate(now, 100)).thenReturn(List.of(300L, 301L, 302L));
+    when(offers.claimExpired(eq(List.of(300L, 301L, 302L)), anyString(), eq(now.plusSeconds(60)), eq(now)))
+        .thenReturn(3);
     when(worker.expireOne(300L)).thenReturn(true);
     when(worker.expireOne(301L)).thenThrow(new IllegalStateException("transient failure"));
     when(worker.expireOne(302L)).thenReturn(true);
@@ -296,27 +304,33 @@ class PromotionExpiryJobTest {
   }
 
   @Test
-  void springProxyGivesEachItemItsOwnTransactionAndIsolatesFailure() {
+  void springProxyClaimsInStandaloneReadCommittedTransactionBeforePerItemTransactions() {
     PlatformTransactionManager transactions = mock(PlatformTransactionManager.class);
+    var claimTx = new SimpleTransactionStatus();
     var first = new SimpleTransactionStatus();
     var second = new SimpleTransactionStatus();
     var third = new SimpleTransactionStatus();
-    when(transactions.getTransaction(any())).thenReturn(first, second, third);
-    when(offers.selectExpiredIds(now, 100)).thenReturn(List.of(300L, 301L, 302L));
+    when(transactions.getTransaction(any())).thenReturn(claimTx, first, second, third);
+    when(offers.selectClaimableExpiredIdsForUpdate(now, 100)).thenReturn(List.of(300L, 301L, 302L));
+    when(offers.claimExpired(eq(List.of(300L, 301L, 302L)), anyString(), eq(now.plusSeconds(60)), eq(now)))
+        .thenReturn(3);
     when(offers.selectById(301L)).thenThrow(new IllegalStateException("item failed"));
     try (var context = new AnnotationConfigApplicationContext()) {
       context.register(TransactionConfiguration.class);
       context.registerBean(PlatformTransactionManager.class, () -> transactions);
+      context.registerBean(PromotionExpiryClaimService.class,
+          () -> new PromotionExpiryClaimService(offers, new PromotionExpiryProperties()));
       context.registerBean(PromotionExpiryService.class, () -> service);
       context.registerBean(PromotionExpiryJob.class,
-          () -> new PromotionExpiryJob(offers, context.getBean(PromotionExpiryService.class),
-              new PromotionExpiryProperties()));
+          () -> new PromotionExpiryJob(
+              context.getBean(PromotionExpiryClaimService.class),
+              context.getBean(PromotionExpiryService.class)));
       context.refresh();
 
       assertThat(context.getBean(PromotionExpiryJob.class).expireBatch()).isEqualTo(1);
 
       var definitions = ArgumentCaptor.forClass(TransactionDefinition.class);
-      verify(transactions, times(3)).getTransaction(definitions.capture());
+      verify(transactions, times(4)).getTransaction(definitions.capture());
       assertThat(definitions.getAllValues()).allSatisfy(definition -> {
         assertThat(definition.getPropagationBehavior())
             .isEqualTo(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
@@ -324,11 +338,34 @@ class PromotionExpiryJobTest {
             .isEqualTo(TransactionDefinition.ISOLATION_READ_COMMITTED);
       });
       var order = inOrder(transactions);
+      order.verify(transactions).commit(claimTx);
       order.verify(transactions).commit(first);
       order.verify(transactions).rollback(second);
       order.verify(transactions).commit(third);
       verify(transactions, never()).rollback(first);
     }
+  }
+
+  @Test
+  void claimSqlUsesSkipLockedAndPrimaryKeyForceIndex() {
+    var config = new com.baomidou.mybatisplus.core.MybatisConfiguration();
+    config.addMapper(PromotionOfferMapper.class);
+    var selectSql = config
+        .getMappedStatement(PromotionOfferMapper.class.getName() + ".selectClaimableExpiredIdsForUpdate")
+        .getBoundSql(java.util.Map.of("now", now, "limit", 10))
+        .getSql().replaceAll("\\s+", " ").trim();
+    assertThat(selectSql)
+        .contains("FORCE INDEX (idx_promotion_offer_status_expiry_id)")
+        .contains("locked_until IS NULL OR locked_until <=")
+        .endsWith("FOR UPDATE SKIP LOCKED");
+    var claimSql = config
+        .getMappedStatement(PromotionOfferMapper.class.getName() + ".claimExpired")
+        .getBoundSql(java.util.Map.of("ids", List.of(1L, 2L), "workerId", "w1", "lockedUntil", now.plusSeconds(60), "now", now))
+        .getSql().replaceAll("\\s+", " ").trim();
+    assertThat(claimSql)
+        .contains("FORCE INDEX (PRIMARY)")
+        .contains("SET locked_by=?, locked_until=?")
+        .contains("status='PENDING'");
   }
 
   @TestConfiguration(proxyBeanMethods = false)

@@ -3,6 +3,7 @@ import MockAdapter from "axios-mock-adapter";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { apiClient } from "../api/http";
 import type { ActivityDetail } from "../api/types";
+import { utcApiToLocalInput } from "../utils/datetime";
 import PublishedActivityManagementView from "./PublishedActivityManagementView.vue";
 vi.mock("../api/organizations", () => ({
   getOrganizationAccess: vi
@@ -192,12 +193,13 @@ describe("PublishedActivityManagementView", () => {
       },
     });
     const wrapper = await open();
+    const expectedUtc = new Date("2026-09-30T09:15").toISOString().slice(0, 19);
     await wrapper
       .get('.change-form input[type="datetime-local"]')
       .setValue("2026-09-30T09:15");
     await wrapper.get('[data-test="review-activity-change"]').trigger("click");
     expect(wrapper.get('[data-test="change-summary"]').text()).toContain(
-      "2026-09-30T09:15",
+      expectedUtc,
     );
     expect(wrapper.get('[data-test="change-summary"]').text()).toContain(
       "2026-09-30T08:00:17.123456",
@@ -206,7 +208,7 @@ describe("PublishedActivityManagementView", () => {
     await wrapper.get('[data-test="submit-activity-change"]').trigger("click");
     await flushPromises();
     expect(JSON.parse(mock.history.post[0].data)).toMatchObject({
-      registrationEndAt: "2026-09-30T09:15",
+      registrationEndAt: expectedUtc,
       activityStartAt: "2026-10-01T08:00:00",
     });
   });
@@ -422,7 +424,7 @@ describe("PublishedActivityManagementView", () => {
     await wrapper.get('[data-test="free-cancel-deadline"]').setValue("");
     await wrapper
       .get('[data-test="free-cancel-deadline"]')
-      .setValue("2026-09-29T08:00");
+      .setValue(utcApiToLocalInput(activity.activity.freeCancelDeadlineAt));
     await wrapper.get('[data-test="activity-title"]').setValue("迎新典礼");
     await wrapper.get('[data-test="review-activity-change"]').trigger("click");
     await wrapper.get('[data-test="change-reason"]').setValue("更正标题");

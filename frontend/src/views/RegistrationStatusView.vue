@@ -8,6 +8,7 @@ import {
   watch,
 } from "vue";
 import { getActivity } from "../api/activities";
+import { formatApiDateTime, parseApiUtcDate } from "../utils/datetime";
 import {
   cancelRegistration,
   getRegistration,
@@ -51,7 +52,7 @@ const cancelable = computed(
 );
 const remaining = computed(() => {
   if (!pendingOffer.value) return null;
-  const expiry = Date.parse(pendingOffer.value.expiresAt);
+  const expiry = parseApiUtcDate(pendingOffer.value.expiresAt).getTime();
   return Number.isFinite(expiry)
     ? Math.max(0, Math.ceil((expiry - now.value) / 1000))
     : null;
@@ -225,7 +226,7 @@ onBeforeUnmount(() => {
         </div>
         <div>
           <dt>提交时间</dt>
-          <dd>{{ registration.submittedAt.replace("T", " ") }}</dd>
+          <dd>{{ formatApiDateTime(registration.submittedAt) }}</dd>
         </div>
         <div v-if="position">
           <dt>录取方式</dt>
@@ -263,7 +264,7 @@ onBeforeUnmount(() => {
       >
         <h2 id="offer-heading">递补邀请</h2>
         <p v-if="pendingOffer.reason">{{ pendingOffer.reason }}</p>
-        <p>确认截止：{{ pendingOffer.expiresAt.replace("T", " ") }}</p>
+        <p>确认截止：{{ formatApiDateTime(pendingOffer.expiresAt) }}</p>
         <p class="countdown">剩余时间 {{ countdown }}</p>
         <p v-if="remaining === 0 || remaining === null" class="muted">
           本地倒计时仅供参考，是否过期以后端确认为准；可刷新或提交确认。

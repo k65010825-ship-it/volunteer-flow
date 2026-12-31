@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, reactive, ref, watch } from "vue";
 import { isAxiosError } from "axios";
+import { localInputToUtcApi, utcApiToLocalInput } from "../utils/datetime";
 import {
   createActivity,
   updateActivity,
@@ -106,7 +107,7 @@ const activityDirty = computed(
       return (
         (form[key] || "") !==
         (fields.some((field) => field.key === key)
-          ? original.slice(0, 16)
+          ? utcApiToLocalInput(original)
           : original)
       );
     }),
@@ -145,7 +146,7 @@ function setActivity(value: Activity) {
   for (const key of Object.keys(form) as (keyof ActivityDraftRequest)[]) {
     const original = value[key] ?? "";
     form[key] = fields.some((f) => f.key === key)
-      ? original.slice(0, 16)
+      ? utcApiToLocalInput(original)
       : original;
   }
 }
@@ -238,12 +239,15 @@ async function save() {
   await run(async () => {
     const body = {
       ...form,
-      freeCancelDeadlineAt: form.freeCancelDeadlineAt || null,
+      freeCancelDeadlineAt: localInputToUtcApi(
+        form.freeCancelDeadlineAt,
+        activity.value?.freeCancelDeadlineAt,
+      ),
     };
     for (const field of fields) {
-      const original = activity.value?.[field.key];
-      if (original && form[field.key] === original.slice(0, 16))
-        body[field.key] = original;
+      if (field.key === "freeCancelDeadlineAt") continue;
+      body[field.key] =
+        localInputToUtcApi(form[field.key], activity.value?.[field.key]) || "";
     }
     const result = savedId.value
       ? await updateActivity(savedId.value, body)
@@ -278,8 +282,7 @@ async function addPosition() {
     const editingId = editingPositionId.value;
     const original = positions.value.find((p) => p.id === editingId);
     for (const key of ["serviceStartAt", "serviceEndAt"] as const) {
-      if (original?.[key] && position[key] === original[key]?.slice(0, 16))
-        body[key] = original[key];
+      body[key] = localInputToUtcApi(position[key], original?.[key]);
     }
     const result = editingId
       ? await updateDraftPosition(editingId, body)
@@ -315,8 +318,8 @@ function editPosition(value: Position) {
     capacity: value.capacity,
     registrationMode: value.registrationMode,
     promotionTimeoutMinutes: value.promotionTimeoutMinutes,
-    serviceStartAt: value.serviceStartAt?.slice(0, 16) || "",
-    serviceEndAt: value.serviceEndAt?.slice(0, 16) || "",
+    serviceStartAt: utcApiToLocalInput(value.serviceStartAt),
+    serviceEndAt: utcApiToLocalInput(value.serviceEndAt),
     meetingLocation: value.meetingLocation || "",
   });
 }

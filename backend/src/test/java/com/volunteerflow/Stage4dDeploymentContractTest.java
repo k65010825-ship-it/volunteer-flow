@@ -38,6 +38,8 @@ class Stage4dDeploymentContractTest {
           "RATE_LIMIT_KEY_SECRET",
           "RATE_LIMIT_REGISTER_IP_LIMIT",
           "RATE_LIMIT_REGISTER_IP_WINDOW",
+          "RATE_LIMIT_REFRESH_IP_LIMIT",
+          "RATE_LIMIT_REFRESH_IP_WINDOW",
           "RATE_LIMIT_LOGIN_IP_LIMIT",
           "RATE_LIMIT_LOGIN_IP_WINDOW",
           "RATE_LIMIT_LOGIN_USERNAME_LIMIT",
@@ -55,7 +57,8 @@ class Stage4dDeploymentContractTest {
           "BOOTSTRAP_ADMIN_PASSWORD",
           "BOOTSTRAP_ADMIN_REAL_NAME",
           "BOOTSTRAP_ADMIN_STUDENT_NUMBER",
-          "BOOTSTRAP_ADMIN_CONTACT");
+          "BOOTSTRAP_ADMIN_CONTACT",
+          "MANAGEMENT_SERVER_PORT");
 
   @Test
   void composeRunsTwoPrivateBackendsBehindOnePublicNginx() throws IOException {

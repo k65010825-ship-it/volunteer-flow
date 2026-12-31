@@ -23,6 +23,8 @@ public class PromotionOffer {
   private LocalDateTime respondedAt;
   private Long createdBy;
   private String reason;
+  private String lockedBy;
+  private LocalDateTime lockedUntil;
   private Integer version;
   private LocalDateTime createTime;
   private LocalDateTime updateTime;

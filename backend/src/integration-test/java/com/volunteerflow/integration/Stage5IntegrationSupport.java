@@ -49,6 +49,7 @@ import stage5support.Stage5PipelineApplication;
       "spring.config.import=", "spring.flyway.enabled=true",
       "volunteerflow.events.send-timeout=2s", "volunteerflow.events.retry-initial=100ms",
       "volunteerflow.events.retry-max=1s", "volunteerflow.events.consumer-auto-startup=false",
+      "volunteerflow.events.consumer-concurrency=1",
       "management.endpoint.health.show-details=always", "management.endpoint.health.show-components=always",
       "management.endpoint.health.group.dependencies.include=db",
       "logging.level.org.apache.kafka=ERROR", "logging.level.org.testcontainers=INFO"
@@ -114,8 +115,8 @@ abstract class Stage5IntegrationSupport {
         INSERT INTO activity (id, organization_id, title, description, location, registration_start_at,
           registration_end_at, activity_start_at, activity_end_at, status, created_by)
         VALUES (3001,1001,'Task8 fixture','Task8 fixture','isolated',?, ?, ?, ?, 'PUBLISHED',101)
-        """, LocalDateTime.now().minusDays(1), LocalDateTime.now().plusDays(1),
-        LocalDateTime.now().plusDays(2), LocalDateTime.now().plusDays(3));
+        """, LocalDateTime.now(ZoneOffset.UTC).minusDays(1), LocalDateTime.now(ZoneOffset.UTC).plusDays(1),
+        LocalDateTime.now(ZoneOffset.UTC).plusDays(2), LocalDateTime.now(ZoneOffset.UTC).plusDays(3));
     jdbc.update("""
         INSERT INTO activity_position(id,organization_id,activity_id,name,description,capacity,registration_mode,status)
         VALUES (4001,1001,3001,'Task8 position','isolated',10,'FIRST_COME','ACTIVE')

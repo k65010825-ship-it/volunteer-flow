@@ -7,12 +7,11 @@ import java.time.ZoneOffset;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
-import java.util.HashSet;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import org.slf4j.Logger;
@@ -28,6 +27,8 @@ import org.springframework.transaction.annotation.Transactional;
 @Profile("!test")
 public class OutboxRelayService {
   private static final Logger log = LoggerFactory.getLogger(OutboxRelayService.class);
+  private static final long ORDER_STEP_NANOS = 1_000L; // 1 microsecond, matching DATETIME(6).
+
   private final OutboxClaimService claims;
   private final OutboxStateService states;
   private final KafkaEventGateway gateway;
@@ -106,10 +107,15 @@ public class OutboxRelayService {
 
   @Transactional(propagation = Propagation.NEVER)
   public int publishBatch(String workerId) {
+    return publishBatchDetailed(workerId).published();
+  }
+
+  @Transactional(propagation = Propagation.NEVER)
+  public BatchResult publishBatchDetailed(String workerId) {
     long startNanos = System.nanoTime();
     List<OutboxEvent> claimed = claims.claimBatch(workerId);
     if (claimed.isEmpty()) {
-      return 0;
+      return new BatchResult(0, 0);
     }
 
     // Group valid rows by messageKey so distinct keys pipeline concurrently while same-key events
@@ -130,7 +136,7 @@ public class OutboxRelayService {
     }
 
     List<OutboxEventMapper.PublishedReceipt> succeeded = new ArrayList<>(claimed.size());
-    Set<String> blockedKeys = new HashSet<>();
+    Map<String, LocalDateTime> blockedKeyNextRetryAt = new HashMap<>();
     long deadlineNanos = System.nanoTime() + properties.getSendTimeout().toNanos();
     boolean interruptedWhileWaiting = false;
 
@@ -141,10 +147,15 @@ public class OutboxRelayService {
         var entry = iterator.next();
         String key = entry.getKey();
         Deque<OutboxEvent> queue = entry.getValue();
-        if (blockedKeys.contains(key)) {
+        LocalDateTime nextDeferredRetryAt = blockedKeyNextRetryAt.get(key);
+        if (nextDeferredRetryAt != null) {
+          // Keep monotonic next_retry_at ordering so independent jitter can never reorder E2 before E1.
           while (!queue.isEmpty()) {
-            safeMarkRetry(queue.pollFirst(), workerId);
+            OutboxEvent deferred = queue.pollFirst();
+            safeMarkDeferredRetryAt(deferred, workerId, nextDeferredRetryAt);
+            nextDeferredRetryAt = nextDeferredRetryAt.plusNanos(ORDER_STEP_NANOS);
           }
+          blockedKeyNextRetryAt.put(key, nextDeferredRetryAt);
           iterator.remove();
           continue;
         }
@@ -161,8 +172,9 @@ public class OutboxRelayService {
           wave.add(new InFlight(row, future));
         } catch (Exception dispatchFailure) {
           metrics.publishFailed();
-          blockedKeys.add(key);
-          safeMarkRetry(row, workerId);
+          LocalDateTime retryAt = states.computeNextRetryAt(row);
+          safeMarkRetryAt(row, workerId, retryAt);
+          blockedKeyNextRetryAt.put(key, retryAt.plusNanos(ORDER_STEP_NANOS));
           log.warn(
               "Outbox publish failed; eventId={} topic={} category=BROKER_PUBLISH_FAILED",
               row.getEventId(),
@@ -184,8 +196,10 @@ public class OutboxRelayService {
           break;
         } catch (Exception brokerFailure) {
           metrics.publishFailed();
-          blockedKeys.add(item.row().getMessageKey());
-          safeMarkRetry(item.row(), workerId);
+          LocalDateTime retryAt = states.computeNextRetryAt(item.row());
+          safeMarkRetryAt(item.row(), workerId, retryAt);
+          blockedKeyNextRetryAt.put(
+              item.row().getMessageKey(), retryAt.plusNanos(ORDER_STEP_NANOS));
           log.warn(
               "Outbox publish failed; eventId={} topic={} category=BROKER_PUBLISH_FAILED",
               item.row().getEventId(),
@@ -209,16 +223,27 @@ public class OutboxRelayService {
       }
     }
     performanceMetrics.recordOutboxBatch(claimed.size(), published, System.nanoTime() - startNanos);
-    return published;
+    return new BatchResult(claimed.size(), published);
   }
 
-  private void safeMarkRetry(OutboxEvent row, String workerId) {
+  private void safeMarkRetryAt(OutboxEvent row, String workerId, LocalDateTime nextRetryAt) {
     try {
-      states.markRetry(row, workerId);
+      states.markRetryAt(row, workerId, nextRetryAt);
     } catch (RuntimeException stateFailure) {
       log.warn("Outbox state update failed; rowId={} category=STATE_UPDATE_FAILED", row.getId());
     }
   }
+
+  private void safeMarkDeferredRetryAt(
+      OutboxEvent row, String workerId, LocalDateTime nextRetryAt) {
+    try {
+      states.markDeferredRetryAt(row, workerId, nextRetryAt);
+    } catch (RuntimeException stateFailure) {
+      log.warn("Outbox state update failed; rowId={} category=STATE_UPDATE_FAILED", row.getId());
+    }
+  }
+
+  public record BatchResult(int claimed, int published) {}
 
   private record InFlight(OutboxEvent row, CompletableFuture<KafkaPublishReceipt> future) {}
 

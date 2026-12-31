@@ -41,10 +41,39 @@ class AccountSettingsSqlTest {
         .containsExactly("now", "userId");
     assertThat(statement(AppUserMapper.class, "selectByIdForUpdate", Map.of("id", 1L)).getSql())
         .endsWith("WHERE id=? FOR UPDATE");
+    assertThat(statement(AppUserMapper.class, "selectByUsername", Map.of("username", "user")).getSql())
+        .endsWith("WHERE username=? LIMIT 1");
     assertThat(
             statement(AppUserMapper.class, "selectByUsernameForUpdate", Map.of("username", "user"))
                 .getSql())
         .endsWith("WHERE username=? LIMIT 1 FOR UPDATE");
+    var revokeFamily =
+        statement(
+            RefreshSessionMapper.class,
+            "revokeFamily",
+            Map.of("familyId", 99L, "now", java.time.LocalDateTime.now()));
+    assertThat(revokeFamily.getSql())
+        .isEqualTo(
+            "UPDATE refresh_session SET revoked_at=? WHERE family_id=? AND revoked_at IS NULL");
+    assertThat(revokeFamily.getParameterMappings())
+        .extracting("property")
+        .containsExactly("now", "familyId");
+    var markReplaced =
+        statement(
+            RefreshSessionMapper.class,
+            "markReplaced",
+            Map.of("id", 10L, "now", java.time.LocalDateTime.now()));
+    assertThat(markReplaced.getSql())
+        .isEqualTo(
+            "UPDATE refresh_session SET replaced_at=?, last_used_at=?"
+                + " WHERE id=? AND replaced_at IS NULL AND revoked_at IS NULL");
+    assertThat(statement(
+                RefreshSessionMapper.class,
+                "selectByTokenHashForUpdate",
+                Map.of("tokenHash", "hash"))
+            .getSql()
+            .replaceAll("\\s+", " "))
+        .contains("family_id", "replaced_at", "LIMIT 1 FOR UPDATE");
   }
 
   private org.apache.ibatis.mapping.BoundSql statement(

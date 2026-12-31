@@ -168,6 +168,27 @@ class FlywayMigrationContractTest {
   }
 
   @Test
+  void v13MigrationAddsRefreshTokenFamilyAndPromotionExpiryLease() throws IOException {
+    Path path =
+        MIGRATION_DIRECTORY.resolve("V13__add_token_family_and_promotion_expiry_lease.sql");
+    assertThat(path).exists();
+    String v13 = Files.readString(path, StandardCharsets.UTF_8);
+    assertThat(v13)
+        .contains("ALTER TABLE refresh_session")
+        .contains("ADD COLUMN family_id BIGINT NULL")
+        .contains("ADD COLUMN replaced_at DATETIME(6) NULL")
+        .contains("SET family_id = id")
+        .contains("MODIFY COLUMN family_id BIGINT NOT NULL")
+        .contains("KEY idx_refresh_session_family_id (family_id)")
+        .contains("ALTER TABLE promotion_offer")
+        .contains("ADD COLUMN locked_by VARCHAR(128) NULL")
+        .contains("ADD COLUMN locked_until DATETIME(6) NULL")
+        .contains("KEY idx_promotion_offer_status_expiry_id (status, expires_at, id)")
+        .contains("KEY idx_promotion_offer_status_lease_id (status, locked_until, id)");
+    assertThat(PHYSICAL_REFERENCE.matcher(v13).find()).isFalse();
+  }
+
+  @Test
   void applicationUsesUtcAndMappersNeverCallCurrentTimestamp() throws IOException {
     String applicationYml =
         Files.readString(Path.of("src/main/resources/application.yml"), StandardCharsets.UTF_8);

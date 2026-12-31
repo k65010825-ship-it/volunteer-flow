@@ -13,7 +13,7 @@ for ((attempt=1; attempt<=60; attempt++)); do
     ready=true
     for service in backend-a backend-b; do
       if ! compose exec -T "$service" curl --fail --silent --max-time 4 \
-          http://localhost:8080/actuator/health/readiness > "${output}-${service}.json" 2>/dev/null; then ready=false; fi
+          http://localhost:8081/actuator/health/readiness > "${output}-${service}.json" 2>/dev/null; then ready=false; fi
     done
     if [[ $ready == true ]]; then printf '{"bothBackendsReady":true}\n' > "$output"; exit 0; fi
   fi

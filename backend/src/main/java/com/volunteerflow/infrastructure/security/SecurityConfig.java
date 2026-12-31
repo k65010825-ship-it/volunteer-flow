@@ -12,6 +12,9 @@ import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.util.matcher.AntPathRequestMatcher;
+import org.springframework.security.web.util.matcher.OrRequestMatcher;
+import org.springframework.security.web.util.matcher.RequestMatcher;
 
 @Configuration
 @EnableMethodSecurity
@@ -24,6 +27,11 @@ public class SecurityConfig {
       ObjectProvider<JwtDecoder> jwtDecoderProvider,
       ObjectProvider<DatabaseJwtAuthenticationConverter> converterProvider)
       throws Exception {
+    Integer managementPort = environment.getProperty("management.server.port", Integer.class);
+    Integer serverPort = environment.getProperty("server.port", Integer.class, 8080);
+    boolean dedicatedManagementPort =
+        managementPort != null && managementPort > 0 && !managementPort.equals(serverPort);
+
     http.csrf(csrf -> csrf.disable())
         .cors(Customizer.withDefaults())
         .formLogin(form -> form.disable())
@@ -40,6 +48,11 @@ public class SecurityConfig {
               if (environment.matchesProfiles("acceptance")) {
                 authorize
                     .requestMatchers(HttpMethod.GET, "/api/v1/acceptance/identity")
+                    .permitAll();
+              }
+              if (dedicatedManagementPort) {
+                authorize
+                    .requestMatchers(internalManagementEndpoints(managementPort))
                     .permitAll();
               }
               authorize
@@ -64,5 +77,17 @@ public class SecurityConfig {
                   jwt -> jwt.decoder(jwtDecoder).jwtAuthenticationConverter(converter)));
     }
     return http.build();
+  }
+
+  private static RequestMatcher internalManagementEndpoints(int managementPort) {
+    RequestMatcher paths =
+        new OrRequestMatcher(
+            new AntPathRequestMatcher("/actuator/health"),
+            new AntPathRequestMatcher("/actuator/health/**"),
+            new AntPathRequestMatcher("/actuator/prometheus"),
+            new AntPathRequestMatcher("/actuator/metrics"),
+            new AntPathRequestMatcher("/actuator/metrics/**"));
+    // Socket-level localPort cannot be spoofed via Host or X-Forwarded-Port headers.
+    return request -> request.getLocalPort() == managementPort && paths.matches(request);
   }
 }

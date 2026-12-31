@@ -53,7 +53,7 @@
 ### 成员端
 
 - **账号与多端会话**：支持用户名和密码注册、登录与多设备独立会话。可在「我的资料」中修改姓名与联系方式（用户名、学号和平台身份只读）；后端仅从登录主体识别用户，不接受客户端指定用户 ID 或角色。
-- **安全改密与即时下线**：修改密码需验证当前密码，新密码长度 12–72 字符且 UTF-8 编码不超过 72 字节；成功后撤销该用户全部刷新会话并递增凭据版本，旧 JWT 立即失效，所有设备需重新登录（更新资料不影响凭据版本）。
+- **安全改密与即时下线**：修改密码需验证当前密码，新密码长度 12–72 字符且 UTF-8 编码不超过 72 字节；成功后撤销该用户全部刷新会话并递增凭据版本，旧 JWT 立即失效，所有设备需重新登录（更新资料不影响凭据版本）；注册、登录与改密的 BCrypt 运算均在数据库事务与行锁外执行，避免高并发耗尽连接池。
 - **组织接入与活动浏览**：凭邀请码幂等加入组织，在移动端或桌面端浏览已发布活动与岗位详情。
 - **两层报名表**：一次填报活动公共问题与岗位专属问题。
 - **实时状态与限时递补**：查看审核、录取、候补名次和邀请倒计时；支持接受/拒绝限时递补邀请、主动取消报名与查阅站内通知。
@@ -144,9 +144,11 @@ flowchart TD
 - **Redis 承担缓存与限流辅助**：用于活动详情与表单缓存（Singleflight + 3s 超时降级防击穿，空值占位防穿透）以及 Redis+Lua 两级令牌桶限流（含注册接口限流与登录 IP 超限短路防连坐），不作为最终数据正确性的唯一保证；Redis 未启动不影响基础服务启动。
 - **Kafka + Transactional Outbox 异步解耦**：Kafka 不进入报名主事务，仅在业务事务内写入 `outbox_event` 表，由后台任务异步按 `messageKey` 分波保序投递，配合幂等消费与补偿任务保障通知链路解耦。
 
-### 5. 账号安全与草稿发布边界
+### 5. 账号安全、时区约定与草稿发布边界
 
-- 采用 JWT 访问令牌（响应体返回）+ `HttpOnly` 刷新令牌轮换机制；重放旧刷新令牌会撤销对应令牌家族。
+- 采用 JWT 访问令牌（响应体返回）+ `HttpOnly` 刷新令牌轮换机制，按 `family_id` 维护令牌家族：每次刷新保留旧记录 `replaced_at` 并签发同家族新令牌；若检测到已替换的旧令牌被重放，则在独立提交语义下立即撤销整条令牌家族后再返回 `401`。注册、登录、刷新接口均受限流保护，且 BCrypt 均在短数据库事务外完成。
+- **全链路 UTC 时间约定**：MySQL（`connectionTimeZone=UTC` + `UTC_TIMESTAMP(6)`）、后端 `Clock.systemUTC()` 与 REST API 统一使用 UTC；前端在展示与 `<input type="datetime-local">` 编辑边界自动与浏览器本地时区双向换算（审计日志筛选项除外，界面已显式标注 UTC）。
+- **多实例任务与可观测性隔离**：递补邀请过期扫描（`PromotionExpiryJob`）与 Outbox 认领/清理均采用短事务 `READ_COMMITTED` + `FOR UPDATE SKIP LOCKED` 租约抢占；容器部署下可通过 `MANAGEMENT_SERVER_PORT=8081` 拆分内网管理端口供 Prometheus 免 JWT 抓取，外网 Nginx 仅放行 `/actuator/health*`（其余 `/actuator` 返回 `404`）。
 - 活动发布时，前端要求至少有一个有效岗位且活动、岗位、问题的未保存编辑均已处理完毕；后端按「先锁活动、再锁岗位」顺序复核草稿状态，已发布活动禁止调用草稿岗位修改接口。
 
 ## 真实环境压测亮点
@@ -202,7 +204,7 @@ flowchart TB
 | 层级 | 技术选型 |
 |---|---|
 | 后端 | Java 17、Spring Boot 3.5、Spring Security 6、OAuth2 Resource Server |
-| 数据访问 | MyBatis-Plus 3.5、自定义 Mapper SQL、Flyway（`V1`–`V12`） |
+| 数据访问 | MyBatis-Plus 3.5、自定义 Mapper SQL、Flyway（`V1`–`V13`） |
 | 前端 | Vue 3.5、TypeScript 5.9、Vite 7.3、Vue Router 5、Pinia 4、Axios |
 | 数据库 | MySQL 8 |
 | 工程增强 | Redis（缓存 / Lua 两级令牌桶）、Kafka、Transactional Outbox |
@@ -319,7 +321,7 @@ npm run build
 - 业务接口统一前缀 `/api/v1`，成功响应使用 `ApiResponse`，业务与参数错误遵循 `ProblemDetail`（附带 `code` 与 `requestId`）。
 - 请求追踪通过 `X-Request-Id` 透传或生成，关联响应头与后端日志。
 - 除匿名接口（注册、登录、刷新）外默认要求 `Authorization: Bearer <access-token>`；刷新令牌仅通过 `HttpOnly` Cookie 轮换。
-- Nginx 对外仅暴露 `/api` 与 `/actuator/health`，其余 `/actuator/*` 入口返回 `404`；后端 `metrics` / `prometheus` 仅限 `PLATFORM_ADMIN` 访问。
+- Nginx 对外仅暴露 `/api` 与 `/actuator/health`（反代至内网管理端口 `8081`），其余 `/actuator/*` 入口返回 `404`；应用主端口 `8080` 上的 `metrics` / `prometheus` 仍仅限 `PLATFORM_ADMIN` 访问，内网管理端口 `8081` 仅供集群内健康探针与 Prometheus 免 JWT 抓取。
 
 <details>
 <summary>展开查看主要 REST API 清单</summary>
@@ -368,7 +370,7 @@ VolunteerFlow/
 ├─ backend/                # Java 17 / Spring Boot 3.5 后端工程
 │  ├─ config/              # 本地忽略配置目录（application-local.yml）
 │  └─ src/
-│     ├─ main/             # 业务模块源码与 Flyway 迁移脚本（V1–V12）
+│     ├─ main/             # 业务模块源码与 Flyway 迁移脚本（V1–V13）
 │     ├─ test/             # 单元测试
 │     └─ integration-test/ # 可选 stage5-integration 容器集成测试
 ├─ frontend/               # Vue 3.5 + TypeScript + Vite 前端工程

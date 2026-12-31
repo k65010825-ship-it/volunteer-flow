@@ -3,6 +3,7 @@ import { onBeforeUnmount, ref, watch } from "vue";
 import { listActivitiesPage } from "../api/activities";
 import { getOrganizationAccess } from "../api/organizations";
 import type { ActivitySummary, EntityId } from "../api/types";
+import { formatApiDateTime } from "../utils/datetime";
 const props = defineProps<{ organizationId: EntityId }>();
 const activities = ref<ActivitySummary[]>([]);
 const loading = ref(true);
@@ -55,13 +56,13 @@ function movePage(value: number) {
   void load();
 }
 const format = (v: string) =>
-  new Intl.DateTimeFormat("zh-CN", {
+  formatApiDateTime(v, {
     month: "long",
     day: "numeric",
     weekday: "short",
     hour: "2-digit",
     minute: "2-digit",
-  }).format(new Date(v));
+  });
 const capacity = (item: ActivitySummary) =>
   item.positions.reduce((sum, p) => sum + p.capacity, 0);
 </script>

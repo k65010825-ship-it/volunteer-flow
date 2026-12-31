@@ -19,9 +19,11 @@ x-backend: &backend
     APP_ENV: "vf5${STAGE5_RUN_COMPACT:?set STAGE5_RUN_COMPACT}"
     SPRING_FLYWAY_ENABLED: "false"
     JAVA_TOOL_OPTIONS: "-Xms128m -Xmx384m"
+    MANAGEMENT_SERVER_PORT: "${MANAGEMENT_SERVER_PORT:-8081}"
     MANAGEMENT_ENDPOINT_HEALTH_GROUP_READINESS_INCLUDE: "readinessState,db"
     KAFKA_BOOTSTRAP_SERVERS: "kafka:9092"
     KAFKA_CONSUMER_GROUP: "vf5${STAGE5_RUN_COMPACT:?set STAGE5_RUN_COMPACT}-notification"
+    KAFKA_CONSUMER_CONCURRENCY: "${KAFKA_CONSUMER_CONCURRENCY:-3}"
     KAFKA_ACTIVITY_TOPIC: "vf5${STAGE5_RUN_COMPACT:?set STAGE5_RUN_COMPACT}.activity-events.v1"
     KAFKA_REGISTRATION_TOPIC: "vf5${STAGE5_RUN_COMPACT:?set STAGE5_RUN_COMPACT}.registration-events.v1"
     OUTBOX_POLL_INTERVAL: "${OUTBOX_POLL_INTERVAL:-1s}"
@@ -39,7 +41,7 @@ x-backend: &backend
     PROMOTION_RECONCILIATION_RETRY_INITIAL: "${PROMOTION_RECONCILIATION_RETRY_INITIAL:-5s}"
     PROMOTION_RECONCILIATION_RETRY_MAX: "${PROMOTION_RECONCILIATION_RETRY_MAX:-5m}"
   healthcheck:
-    test: ["CMD", "curl", "--fail", "--max-time", "4", "http://localhost:8080/actuator/health/readiness"]
+    test: ["CMD", "curl", "--fail", "--max-time", "4", "http://localhost:8081/actuator/health/readiness"]
     interval: 5s
     timeout: 5s
     retries: 24

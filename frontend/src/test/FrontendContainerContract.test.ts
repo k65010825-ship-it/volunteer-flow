@@ -37,15 +37,19 @@ describe("frontend container contract", () => {
       /upstream volunteerflow_backend\s*\{[\s\S]*?server backend:8080;[\s\S]*?keepalive \d+;/,
     );
     expect(nginx).toMatch(
+      /upstream volunteerflow_management\s*\{[\s\S]*?server backend:8081;[\s\S]*?keepalive \d+;/,
+    );
+    expect(nginx).toMatch(
       /location \/api\/\s*\{[\s\S]*?proxy_pass http:\/\/volunteerflow_backend;/,
     );
     expect(nginx).toMatch(
-      /location = \/actuator\/health\s*\{[\s\S]*?proxy_pass http:\/\/volunteerflow_backend;/,
+      /location = \/actuator\/health\s*\{[\s\S]*?proxy_pass http:\/\/volunteerflow_management;/,
     );
     expect(nginx).toMatch(
-      /location \^~ \/actuator\/health\/\s*\{[\s\S]*?proxy_pass http:\/\/volunteerflow_backend;/,
+      /location \^~ \/actuator\/health\/\s*\{[\s\S]*?proxy_pass http:\/\/volunteerflow_management;/,
     );
     expect(nginx).not.toContain("proxy_pass http://volunteerflow_backend/");
+    expect(nginx).not.toContain("proxy_pass http://volunteerflow_management/");
   });
 
   it("keeps exact API root proxied and blocks non-health actuator paths from the SPA fallback", () => {

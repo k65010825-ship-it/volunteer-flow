@@ -8,6 +8,7 @@ import {
   type ComponentPublicInstance,
 } from "vue";
 import { useRouter } from "vue-router";
+import { formatApiDateTime } from "../utils/datetime";
 import { getActivity, getManagementActivity } from "../api/activities";
 import { getOrganizationAccess } from "../api/organizations";
 import {
@@ -210,14 +211,14 @@ onBeforeUnmount(() => {
   ++formRequest;
 });
 const format = (v: string) =>
-  new Intl.DateTimeFormat("zh-CN", {
+  formatApiDateTime(v, {
     year: "numeric",
     month: "long",
     day: "numeric",
     weekday: "short",
     hour: "2-digit",
     minute: "2-digit",
-  }).format(new Date(v));
+  });
 </script>
 <template>
   <section class="page detail-page">

@@ -104,12 +104,21 @@ class AccountSettingsServiceTest {
     when(connection.getAutoCommit()).thenReturn(true);
     var transactionManager =
         new org.springframework.jdbc.datasource.DataSourceTransactionManager(dataSource);
-    var factory = new org.springframework.aop.framework.ProxyFactory(service);
+    var executorTarget =
+        new AuthTransactionExecutor(
+            users,
+            sessions,
+            u -> new IssuedAccessToken("access", Instant.now().plusSeconds(60)),
+            () -> "refresh",
+            Clock.fixed(Instant.parse("2026-10-24T00:00:00Z"), ZoneOffset.UTC));
+    var factory = new org.springframework.aop.framework.ProxyFactory(executorTarget);
+    factory.setProxyTargetClass(true);
     factory.addAdvice(
         new org.springframework.transaction.interceptor.TransactionInterceptor(
             transactionManager,
             new org.springframework.transaction.annotation.AnnotationTransactionAttributeSource()));
-    AuthService transactionalService = (AuthService) factory.getProxy();
+    AuthService transactionalService =
+        new AuthService(users, encoder, (AuthTransactionExecutor) factory.getProxy());
     doThrow(new IllegalStateException("session write failed"))
         .when(sessions)
         .revokeAllForUser(anyLong(), any());
@@ -135,10 +144,11 @@ class AccountSettingsServiceTest {
 
   @Test
   void loginLocksUserBeforeCreatingRefreshSession() {
-    when(users.selectOne(any())).thenReturn(user);
+    when(users.selectByUsername("student")).thenReturn(user);
     when(users.selectByUsernameForUpdate("student")).thenReturn(user);
     service.login(new LoginRequest("student", "old-password-123"), "device");
     var ordered = inOrder(users, sessions);
+    ordered.verify(users).selectByUsername("student");
     ordered.verify(users).selectByUsernameForUpdate("student");
     ordered.verify(sessions).insert(any(RefreshSession.class));
   }

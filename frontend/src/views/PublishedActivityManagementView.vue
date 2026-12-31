@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { isAxiosError } from "axios";
 import { computed, onBeforeUnmount, reactive, ref, watch } from "vue";
+import { localInputToUtcApi, utcApiToLocalInput } from "../utils/datetime";
 import {
   changeActivity,
   cancelActivity,
@@ -114,12 +115,12 @@ const pendingDifferences = computed(() => {
 });
 
 function localDate(value?: string | null) {
-  return value ? value.slice(0, 16) : "";
+  return utcApiToLocalInput(value);
 }
 
 // datetime-local is a minute-resolution editor, not the source of unchanged timestamps.
 function timePayload(value: string, original?: string | null) {
-  return value === localDate(original) ? (original ?? null) : value || null;
+  return localInputToUtcApi(value, original);
 }
 
 function activityToForm(activity: Activity): ActivityForm {
@@ -411,7 +412,12 @@ function activityPayload(
       detail.value!.activity.activityEndAt,
     )!,
     ...(freeCancelChanged
-      ? { freeCancelDeadlineAt: freeCancelDeadlineAt || null }
+      ? {
+          freeCancelDeadlineAt: timePayload(
+            freeCancelDeadlineAt,
+            detail.value!.activity.freeCancelDeadlineAt,
+          ),
+        }
       : {}),
     reason: why,
   };
@@ -640,8 +646,8 @@ function draftPayload(): PositionDraftRequest {
     ...newPosition,
     name: newPosition.name.trim(),
     description: newPosition.description.trim(),
-    serviceStartAt: newPosition.serviceStartAt || null,
-    serviceEndAt: newPosition.serviceEndAt || null,
+    serviceStartAt: localInputToUtcApi(newPosition.serviceStartAt),
+    serviceEndAt: localInputToUtcApi(newPosition.serviceEndAt),
     meetingLocation: newPosition.meetingLocation.trim() || null,
   };
 }

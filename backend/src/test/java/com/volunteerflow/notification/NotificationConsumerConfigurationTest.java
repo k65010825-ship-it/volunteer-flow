@@ -72,17 +72,19 @@ class NotificationConsumerConfigurationTest {
         .withBean(DomainEventCodec.class, () -> f.codec).withBean(NotificationEventHandler.class, () -> f.handler)
         .withBean(KafkaNotificationListener.class, () -> new KafkaNotificationListener(f.codec, f.handler, observation.metrics))
         .withPropertyValues("volunteerflow.events.consumer-auto-startup=false", "volunteerflow.events.consumer-group=custom-group",
+            "volunteerflow.events.consumer-concurrency=3",
             "volunteerflow.events.topics.activity=custom-activity", "volunteerflow.events.topics.registration=custom-registration")
         .run(context -> {
           assertThat(context).hasNotFailed();
           var container = context.getBean(KafkaListenerEndpointRegistry.class).getListenerContainers().iterator().next();
           assertThat(container.getContainerProperties().getTopics()).containsExactlyInAnyOrder("custom-activity", "custom-registration");
           assertThat(container.getContainerProperties().getGroupId()).isEqualTo("custom-group");
+          assertThat(context.getBean(KafkaEventProperties.class).getConsumerConcurrency()).isEqualTo(3);
         });
   }
 
   @Test
-  void malformedJsonRetriesThreeTimesThenPublishesToDlt() {
+  void malformedJsonRoutesImmediatelyToDltWithoutRetrying() {
     NotificationConsumerFixture f = new NotificationConsumerFixture();
     KafkaNotificationListener listener = new KafkaNotificationListener(f.codec, f.handler, observation.metrics);
     List<ProducerRecord<Object, Object>> published = new ArrayList<>();
@@ -94,16 +96,37 @@ class NotificationConsumerConfigurationTest {
     DefaultErrorHandler errors = configuration.notificationErrorHandler(configuration.notificationDeadLetterRecoverer(broker, retryProps, observation.provider()), retryProps);
     var record = KafkaNotificationListenerTest.record("private-event-content { malformed");
     try {
-      for (int attempt = 1; attempt <= 3; attempt++) {
-        Exception failure = (Exception) catchThrowable(() -> listener.onMessage(record));
-        assertThat(failure).hasMessage("INVALID_EVENT_CONTRACT");
-        assertThat(errors.handleOne(failure, record, null, null)).isEqualTo(attempt == 3);
-        assertThat(published).hasSize(attempt == 3 ? 1 : 0);
-      }
+      Exception failure = (Exception) catchThrowable(() -> listener.onMessage(record));
+      assertThat(failure)
+          .isInstanceOf(KafkaNotificationListener.NonRetryableProcessingFailure.class)
+          .hasMessage("INVALID_EVENT_CONTRACT");
+      assertThat(errors.handleOne(failure, record, null, null)).isTrue();
+      assertThat(published).hasSize(1);
       assertThat(published.get(0).topic()).isEqualTo("volunteerflow.registration-events.v1.DLT");
       assertThat(published.get(0).value()).isEqualTo(record.value());
       assertThat(f.markers).isEmpty();
       assertThat(f.rows).isEmpty();
+      assertThat(observation.registry.get("kafka.consumer.dlt").counter().count()).isEqualTo(1);
+    } finally { errors.clearThreadState(); }
+  }
+
+  @Test
+  void transientProcessingFailureRetriesThreeTimesThenPublishesToDlt() {
+    List<ProducerRecord<Object, Object>> published = new ArrayList<>();
+    KafkaOperations<Object, Object> broker = broker(published);
+    KafkaEventProperties retryProps = new KafkaEventProperties();
+    retryProps.setConsumerRetryInitial(java.time.Duration.ofMillis(1));
+    retryProps.setConsumerRetryMax(java.time.Duration.ofMillis(2));
+    retryProps.setConsumerRetryAttempts(2);
+    DefaultErrorHandler errors = configuration.notificationErrorHandler(configuration.notificationDeadLetterRecoverer(broker, retryProps, observation.provider()), retryProps);
+    var record = KafkaNotificationListenerTest.record("{\"eventId\":\"1\"}");
+    try {
+      for (int attempt = 1; attempt <= 3; attempt++) {
+        Exception failure = new KafkaNotificationListener.ProcessingFailure("NOTIFICATION_PROCESSING_FAILED");
+        assertThat(errors.handleOne(failure, record, null, null)).isEqualTo(attempt == 3);
+        assertThat(published).hasSize(attempt == 3 ? 1 : 0);
+      }
+      assertThat(published.get(0).topic()).isEqualTo("volunteerflow.registration-events.v1.DLT");
       assertThat(observation.registry.get("kafka.consumer.dlt").counter().count()).isEqualTo(1);
     } finally { errors.clearThreadState(); }
   }

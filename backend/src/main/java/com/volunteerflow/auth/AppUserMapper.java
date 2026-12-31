@@ -11,6 +11,9 @@ public interface AppUserMapper extends BaseMapper<AppUser> {
   @Select("SELECT * FROM app_user WHERE id=#{id} FOR UPDATE")
   AppUser selectByIdForUpdate(@Param("id") Long id);
 
+  @Select("SELECT * FROM app_user WHERE username=#{username} LIMIT 1")
+  AppUser selectByUsername(@Param("username") String username);
+
   @Select("SELECT * FROM app_user WHERE username=#{username} LIMIT 1 FOR UPDATE")
   AppUser selectByUsernameForUpdate(@Param("username") String username);
 

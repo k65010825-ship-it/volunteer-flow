@@ -64,9 +64,9 @@ class Stage5PersistenceContractTest {
   }
 
   @Test
-  void consumedEventInsertIsIdempotent() {
+  void consumedEventInsertIsStrictWithoutInsertIgnore() {
     BoundSql statement = bound(CONSUMED, "insertIfAbsent", parameters());
-    assertThat(sql(statement)).isEqualTo("INSERT IGNORE INTO consumed_event "
+    assertThat(sql(statement)).isEqualTo("INSERT INTO consumed_event "
         + "(id, consumer_name, event_id, processed_at) VALUES (?, ?, ?, ?)");
     assertThat(bindings(statement)).containsExactly("id", "consumerName", "eventId", "processedAt");
   }

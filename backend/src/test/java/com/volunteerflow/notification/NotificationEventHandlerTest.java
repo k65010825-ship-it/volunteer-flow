@@ -127,6 +127,20 @@ class NotificationEventHandlerTest {
     assertThat(f.markers).isEmpty();
     assertThat(f.rows).isEmpty();
   }
+
+  @Test
+  void duplicateKeyOnOtherConstraintIsNotSwallowedAsDuplicate() {
+    NotificationConsumerFixture f = new NotificationConsumerFixture();
+    var sqlException = new java.sql.SQLException(
+        "Duplicate entry '1' for key 'consumed_event.PRIMARY'", "23000", 1062);
+    doThrow(new org.springframework.dao.DuplicateKeyException("pk clash", sqlException))
+        .when(f.consumed)
+        .insertIfAbsent(any());
+    assertThatThrownBy(() -> f.handler.handle(f.event()))
+        .isInstanceOf(org.springframework.dao.DuplicateKeyException.class);
+    assertThat(f.transactions.rollbacks).isEqualTo(1);
+    assertThat(f.rows).isEmpty();
+  }
 }
 
 /** Transactional in-memory database boundary; no MySQL, H2, or broker is contacted. */

@@ -25,6 +25,8 @@ class RateLimitPropertiesTest {
         .isEqualTo(new RateLimitProperties.Policy(200, Duration.ofSeconds(1), 200));
     assertThat(properties.register())
         .isEqualTo(new RateLimitProperties.Policy(5, Duration.ofMinutes(5)));
+    assertThat(properties.refresh())
+        .isEqualTo(new RateLimitProperties.Policy(30, Duration.ofMinutes(1)));
     assertThat(properties.promotionResponse())
         .isEqualTo(new RateLimitProperties.Policy(5, Duration.ofMinutes(1)));
 

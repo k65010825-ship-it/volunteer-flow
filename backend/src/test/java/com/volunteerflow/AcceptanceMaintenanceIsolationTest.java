@@ -63,6 +63,7 @@ class AcceptanceMaintenanceIsolationTest {
   @Configuration(proxyBeanMethods = false)
   @Import({
     ActivityFinalizationJob.class,
+    PromotionExpiryClaimService.class,
     PromotionExpiryJob.class,
     PromotionReconciliationJob.class,
     OutboxRelayJob.class,

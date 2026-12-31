@@ -54,15 +54,24 @@ class OutboxClaimServiceTest {
   }
 
   @Test
-  void retentionDeletesOnlyAnIdBoundedPublishedBatch() {
-    RelayFixture f = new RelayFixture(); f.properties.setRetentionBatchSize(2);
-    for (long id = 1; id <= 4; id++) f.row(id, "PUBLISHED").setPublishedAt(f.now().minusDays(8));
-    f.row(5, "PUBLISHED").setPublishedAt(f.now().minusDays(1)); f.row(6, "DEAD");
+  void retentionDrainsMultipleBoundedPublishedBatchesAndLeavesRecentOrDead() {
+    RelayFixture f = new RelayFixture();
+    f.properties.setRetentionBatchSize(2);
+    for (long id = 1; id <= 5; id++) f.row(id, "PUBLISHED").setPublishedAt(f.now().minusDays(8));
+    f.row(6, "PUBLISHED").setPublishedAt(f.now().minusDays(1));
+    f.row(7, "DEAD");
     OutboxRetentionJob retention = new OutboxRetentionJob(f.mapper, f.properties, f.clock);
-    assertThat(retention.purgeBatch()).isEqualTo(2);
-    assertThat(f.rows.keySet()).containsExactly(3L, 4L, 5L, 6L);
-    assertThat(retention.purgeBatch()).isEqualTo(2);
-    assertThat(f.rows.keySet()).containsExactly(5L, 6L);
+    assertThat(retention.purgeBatch()).isEqualTo(5);
+    assertThat(f.rows.keySet()).containsExactly(6L, 7L);
+  }
+
+  @Test
+  void retentionCapsSingleScanAtFiftyBatches() {
+    OutboxRetentionService mockService = org.mockito.Mockito.mock(OutboxRetentionService.class);
+    org.mockito.Mockito.when(mockService.purgeBatch()).thenReturn(2);
+    OutboxRetentionJob retention = new OutboxRetentionJob(mockService, 2);
+    assertThat(retention.purgeBatch()).isEqualTo(100);
+    org.mockito.Mockito.verify(mockService, org.mockito.Mockito.times(50)).purgeBatch();
   }
 
   @Test

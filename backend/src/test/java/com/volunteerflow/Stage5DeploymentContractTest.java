@@ -38,6 +38,8 @@ class Stage5DeploymentContractTest {
       Map<String, Object> env = map(backend.get("environment"));
       assertThat(env).containsEntry("SPRING_FLYWAY_ENABLED", "false")
           .containsEntry("KAFKA_BOOTSTRAP_SERVERS", "kafka:9092")
+          .containsEntry("MANAGEMENT_SERVER_PORT", "${MANAGEMENT_SERVER_PORT:-8081}")
+          .containsEntry("KAFKA_CONSUMER_CONCURRENCY", "${KAFKA_CONSUMER_CONCURRENCY:-3}")
           .containsEntry("MANAGEMENT_ENDPOINT_HEALTH_GROUP_READINESS_INCLUDE", "readinessState,db")
           .containsKeys("DB_HOST", "DB_PASSWORD", "REDIS_HOST", "JWT_SECRET", "RATE_LIMIT_KEY_SECRET",
               "KAFKA_ACTIVITY_TOPIC", "KAFKA_REGISTRATION_TOPIC",

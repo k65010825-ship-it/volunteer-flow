@@ -57,9 +57,11 @@ public class NotificationConsumerConfiguration {
   @Bean
   ConcurrentKafkaListenerContainerFactory<String, String> notificationKafkaListenerContainerFactory(
       @Qualifier("notificationConsumerFactory") ConsumerFactory<String, String> consumers,
-      DefaultErrorHandler notificationErrorHandler) {
+      DefaultErrorHandler notificationErrorHandler,
+      KafkaEventProperties properties) {
     var factory = new ConcurrentKafkaListenerContainerFactory<String, String>();
     factory.setConsumerFactory(consumers);
+    factory.setConcurrency(properties.getConsumerConcurrency());
     factory.getContainerProperties().setAckMode(ContainerProperties.AckMode.RECORD);
     factory.getContainerProperties().setMissingTopicsFatal(false);
     factory.setCommonErrorHandler(notificationErrorHandler);
@@ -83,6 +85,7 @@ public class NotificationConsumerConfiguration {
         return super.handleOne(safeFailure(failure), record, consumer, container);
       }
     };
+    errors.addNotRetryableExceptions(KafkaNotificationListener.NonRetryableProcessingFailure.class);
     // Retain the failed record in the container instead of throwing seek exceptions into its logger.
     // The container pauses this partition and retries it before later records, preserving ordering.
     errors.setSeekAfterError(false);

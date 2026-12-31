@@ -263,7 +263,7 @@ describe("RegistrationStatusView", () => {
 
   it("refreshes once at countdown zero without locally expiring or accepting the offer", async () => {
     vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
-    vi.setSystemTime(new Date("2026-09-18T10:00:59"));
+    vi.setSystemTime(new Date("2026-09-18T10:00:59Z"));
     mock
       .onGet("/api/v1/registrations/30")
       .reply(200, { data: registration({ pendingOffer: offer }) });

@@ -63,7 +63,9 @@ public class AuthController {
   @PostMapping("/refresh")
   public ResponseEntity<ApiResponse<AccessTokenResponse>> refresh(
       @CookieValue(value = "refresh_token", required = false) String refreshToken,
-      @RequestHeader(value = "User-Agent", required = false) String deviceName) {
+      @RequestHeader(value = "User-Agent", required = false) String deviceName,
+      HttpServletRequest servletRequest) {
+    rateLimits.checkRefresh(servletRequest.getRemoteAddr());
     return response(authService.refresh(refreshToken, deviceName), HttpStatus.OK);
   }
 
