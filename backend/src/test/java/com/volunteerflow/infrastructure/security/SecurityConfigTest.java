@@ -2,12 +2,16 @@ package com.volunteerflow.infrastructure.security;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 
@@ -31,6 +35,18 @@ class SecurityConfigTest {
   @Test
   void currentUserEndpointRequiresAuthentication() throws Exception {
     mvc.perform(get("/api/v1/auth/me")).andExpect(status().isUnauthorized());
+  }
+
+  @Test
+  void unauthenticatedRequestReturnsProblemDetailWithRequestId() throws Exception {
+    mvc.perform(get("/api/v1/auth/me").header("X-Request-Id", "sec-req-1"))
+        .andExpect(status().isUnauthorized())
+        .andExpect(header().string("X-Request-Id", "sec-req-1"))
+        .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+        .andExpect(jsonPath("$.status").value(401))
+        .andExpect(jsonPath("$.code").value("UNAUTHORIZED"))
+        .andExpect(jsonPath("$.detail").value("Authentication required"))
+        .andExpect(jsonPath("$.requestId").value("sec-req-1"));
   }
 
   @Test
@@ -69,7 +85,10 @@ class SecurityConfigTest {
                         req.setLocalPort(8080);
                         return req;
                       }))
-          .andExpect(status().isUnauthorized());
+          .andExpect(status().isUnauthorized())
+          .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+          .andExpect(jsonPath("$.status").value(401))
+          .andExpect(jsonPath("$.code").value("UNAUTHORIZED"));
       mockMvc
           .perform(
               get("/actuator/prometheus")

@@ -255,4 +255,37 @@ describe("ActivityEditorView", () => {
     expect(w.text()).toContain("活动已发布");
     expect(w.find('[data-test="publish-activity"]').exists()).toBe(false);
   });
+  it("maps known ProblemDetail codes to Chinese messages on draft update failure", async () => {
+    mock.onPut("/api/v1/activities/10").reply(409, {
+      code: "ACTIVITY_NOT_DRAFT",
+      detail: "Only draft activities can be directly edited",
+    });
+    const w = await open({ id: "10" });
+    await w.find('[data-test="draft-title"]').setValue("更新名称");
+    await w.find("form").trigger("submit");
+    await flushPromises();
+    expect(w.text()).toContain("活动已非草稿状态，无法继续编辑或发布。");
+  });
+  it("surfaces unmapped ProblemDetail detail text on draft update failure", async () => {
+    mock.onPut("/api/v1/activities/10").reply(422, {
+      code: "UNMAPPED_RULE",
+      detail: "Custom backend problem detail",
+    });
+    const w = await open({ id: "10" });
+    await w.find('[data-test="draft-title"]').setValue("更新名称");
+    await w.find("form").trigger("submit");
+    await flushPromises();
+    expect(w.text()).toContain("Custom backend problem detail");
+  });
+  it("explains missing permission on 403 draft update failure without mapped code", async () => {
+    mock.onPut("/api/v1/activities/10").reply(403, {
+      code: "ACCESS_DENIED",
+      detail: "Forbidden",
+    });
+    const w = await open({ id: "10" });
+    await w.find('[data-test="draft-title"]').setValue("更新名称");
+    await w.find("form").trigger("submit");
+    await flushPromises();
+    expect(w.text()).toContain("没有执行此操作的权限，请联系组织负责人。");
+  });
 });

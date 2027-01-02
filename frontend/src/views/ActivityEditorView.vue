@@ -133,11 +133,39 @@ const readyToPublish = computed(
     question.sortOrder === 1,
 );
 function displayError(value: unknown) {
-  return isAxiosError(value)
-    ? value.response?.data?.error?.message ||
-        value.response?.data?.message ||
-        "操作失败，请检查权限、时间顺序和活动状态后重试。"
-    : "操作失败，请稍后重试。";
+  if (!isAxiosError<{ code?: string; detail?: string }>(value))
+    return "操作失败，请稍后重试。";
+  const messages: Record<string, string> = {
+    ACTIVITY_NOT_DRAFT: "活动已非草稿状态，无法继续编辑或发布。",
+    POSITION_NOT_DRAFT: "岗位已非草稿状态，无法修改其报名问题。",
+    ACTIVITY_POSITION_REQUIRED: "发布前至少需要一个有效岗位。",
+    TOO_MANY_REGISTRATION_QUESTIONS:
+      "单个岗位的公共问题与岗位问题总数不能超过 10 个。",
+    INVALID_ACTIVITY_TIME: "活动时间顺序无效，请检查报名与活动起止时间。",
+    INVALID_POSITION_TIME:
+      "岗位服务时间无效，请确保在活动时间范围内且开始早于结束。",
+    INVALID_QUESTION_TYPE: "问题类型无效。",
+    INVALID_QUESTION_TITLE: "问题标题须为 1–255 个字符。",
+    INVALID_QUESTION_ORDER: "问题排序值必须为正整数。",
+    INVALID_QUESTION_OPTIONS: "选择题须提供 2–20 个不重复选项。",
+    ACTIVITY_NOT_FOUND: "活动不存在或你无权访问。",
+    POSITION_NOT_FOUND: "岗位不存在或已被删除。",
+    QUESTION_NOT_FOUND: "报名问题不存在或已被删除。",
+    CONCURRENT_MODIFICATION: "草稿状态已变化，请刷新后重试。",
+    RESOURCE_CONFLICT: "草稿状态已变化，请刷新后重试。",
+    RATE_LIMITED: "请求过于频繁，请稍后重试。",
+    VALIDATION_FAILED: "提交内容不符合要求，请检查必填项和字段长度。",
+  };
+  const code = value.response?.data?.code;
+  if (code && messages[code]) return messages[code];
+  if (value.response?.status === 403)
+    return "没有执行此操作的权限，请联系组织负责人。";
+  const detail = value.response?.data?.detail;
+  if (typeof detail === "string" && detail.trim()) return detail.trim();
+  if (value.response?.status === 404)
+    return "活动、岗位或问题不存在，或你无权访问。";
+  if (value.response?.status === 409) return "草稿状态已变化，请刷新后重试。";
+  return "操作失败，请检查权限、时间顺序和活动状态后重试。";
 }
 function setActivity(value: Activity) {
   activity.value = value;

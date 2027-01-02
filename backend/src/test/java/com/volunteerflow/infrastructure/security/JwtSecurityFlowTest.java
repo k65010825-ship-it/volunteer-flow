@@ -1,5 +1,6 @@
 package com.volunteerflow.infrastructure.security;
 
+import static org.hamcrest.Matchers.containsString;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -8,6 +9,8 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -143,6 +146,26 @@ class JwtSecurityFlowTest {
     when(userMapper.selectById(1L)).thenReturn(user("DISABLED"));
     mvc.perform(get("/api/v1/auth/me").header(HttpHeaders.AUTHORIZATION, bearer(token)))
         .andExpect(status().isUnauthorized());
+  }
+
+  @Test
+  void invalidBearerJwtReturnsProblemDetailWithWwwAuthenticateAndRequestId() throws Exception {
+    AppUser user = user("ACTIVE");
+    String token = tokenService.issue(user).value();
+    String tampered = token.substring(0, token.length() - 1) + (token.endsWith("a") ? "b" : "a");
+
+    mvc.perform(
+            get("/api/v1/auth/me")
+                .header("X-Request-Id", "jwt-req-1")
+                .header(HttpHeaders.AUTHORIZATION, bearer(tampered)))
+        .andExpect(status().isUnauthorized())
+        .andExpect(header().string("X-Request-Id", "jwt-req-1"))
+        .andExpect(header().string(HttpHeaders.WWW_AUTHENTICATE, containsString("Bearer")))
+        .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+        .andExpect(jsonPath("$.status").value(401))
+        .andExpect(jsonPath("$.code").value("UNAUTHORIZED"))
+        .andExpect(jsonPath("$.detail").value("Authentication required"))
+        .andExpect(jsonPath("$.requestId").value("jwt-req-1"));
   }
 
   @Test
